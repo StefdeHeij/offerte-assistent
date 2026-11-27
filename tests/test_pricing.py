@@ -8,9 +8,9 @@ from offerte_assistent.pricing import calculate_quote
 def test_totals_use_catalog_prices_and_vat(catalog):
     quote = calculate_quote(
         [
-            {"code": "VOORRIJ", "aantal": 1, "toelichting": ""},       # 45.00
+            {"code": "VOORRIJ", "aantal": 1, "toelichting": ""},  # 45.00
             {"code": "KRAAN-KEUKEN", "aantal": 1, "toelichting": ""},  # 189.00
-            {"code": "MATERIAAL", "aantal": 1, "toelichting": ""},     # 25.00
+            {"code": "MATERIAAL", "aantal": 1, "toelichting": ""},  # 25.00
         ],
         catalog,
     )

@@ -31,8 +31,7 @@ class Catalog:
 def load_catalog(path: Path = DATA_FILE) -> Catalog:
     raw = json.loads(path.read_text(encoding="utf-8"))
     items = {
-        a["code"]: Item(a["code"], a["omschrijving"], a["eenheid"], Decimal(str(a["prijs"])))
-        for a in raw["artikelen"]
+        a["code"]: Item(a["code"], a["omschrijving"], a["eenheid"], Decimal(str(a["prijs"]))) for a in raw["artikelen"]
     }
     return Catalog(
         company_name=raw["bedrijfsnaam"],

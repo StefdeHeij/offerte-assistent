@@ -1,0 +1,62 @@
+# Continuous integration: lint and test every push and pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # allows a manual run from the Actions tab
+
+# Least privilege: this workflow only needs to read the code.
+permissions:
+  contents: read
+
+# On a pull request, a newer push cancels the run that is still going.
+# On main every commit keeps its own result.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Lint and test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_LOCKED: "1" # every uv command refuses to change uv.lock
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+
+    steps:
+      # Third-party actions are pinned to a full commit SHA, so a moved tag can't change
+      # what runs here. Dependabot keeps these pins up to date.
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # Not updated by Dependabot: bump by hand together with uv_build in pyproject.toml.
+          version: "0.13.4"
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+
+      # --locked fails if uv.lock is out of date with pyproject.toml,
+      # so CI tests exactly the versions that were committed.
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check --output-format=github .
+
+      - name: Check formatting of imports and style
+        run: uv run ruff format --check .
+
+      - name: Test
+        run: uv run pytest -v
+        env:
+          APP_MODE: mock # tests never call the paid API

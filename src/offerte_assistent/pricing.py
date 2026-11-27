@@ -43,15 +43,17 @@ def calculate_quote(lines: list[dict], catalog: Catalog) -> dict:
             continue
         amount = _money(qty * item.price)
         subtotal += amount
-        priced.append({
-            "code": item.code,
-            "omschrijving": item.description,
-            "eenheid": item.unit,
-            "aantal": float(qty),
-            "prijs": float(item.price),
-            "bedrag": float(amount),
-            "toelichting": str(line.get("toelichting", "")),
-        })
+        priced.append(
+            {
+                "code": item.code,
+                "omschrijving": item.description,
+                "eenheid": item.unit,
+                "aantal": float(qty),
+                "prijs": float(item.price),
+                "bedrag": float(amount),
+                "toelichting": str(line.get("toelichting", "")),
+            }
+        )
     vat = _money(subtotal * catalog.vat_percentage / 100)
     return {
         "regels": priced,

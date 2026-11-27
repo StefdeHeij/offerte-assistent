@@ -1,0 +1,19 @@
+# Dependabot opens a pull request when a dependency or a pinned action has an update.
+# CI then shows whether the update breaks anything.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]

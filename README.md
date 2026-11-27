@@ -1,5 +1,7 @@
 # Offerte-assistent
 
+[![CI](https://github.com/StefdeHeij/offerte-assistent/actions/workflows/ci.yml/badge.svg)](https://github.com/StefdeHeij/offerte-assistent/actions/workflows/ci.yml)
+
 An AI quote assistant for installers (plumbers, electricians, heating engineers), built as a
 reference for taking an AI prototype to production.
 
@@ -38,7 +40,12 @@ On Windows PowerShell, set the variable first: `$env:APP_MODE = "mock"`.
 ```bash
 uv run pytest
 uv run ruff check .
+uv run ruff format --check .
 ```
+
+GitHub Actions runs the same checks on every push to `main` and every pull request, on Python 3.12 and 3.13
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Actions are pinned to commit SHAs,
+and Dependabot proposes updates for them and for the Python dependencies every week.
 
 ## Language
 

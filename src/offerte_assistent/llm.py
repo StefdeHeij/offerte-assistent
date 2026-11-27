@@ -27,8 +27,7 @@ REPLY_SCHEMA = {
                 "spoed": {"type": "boolean"},
                 "notities_voor_installateur": {"type": "string"},
             },
-            "required": ["naam", "adres", "telefoon", "email", "samenvatting", "spoed",
-                         "notities_voor_installateur"],
+            "required": ["naam", "adres", "telefoon", "email", "samenvatting", "spoed", "notities_voor_installateur"],
             "additionalProperties": False,
         },
         "regels": {
@@ -52,14 +51,15 @@ REPLY_SCHEMA = {
 
 REFUSAL_REPLY = {
     "antwoord": "Sorry, daar kan ik u niet mee helpen. De installateur neemt contact met u op.",
-    "status": "vragen", "aanvraag": {}, "regels": [], "bezoekmomenten": [],
+    "status": "vragen",
+    "aanvraag": {},
+    "regels": [],
+    "bezoekmomenten": [],
 }
 
 
 def system_prompt(catalog: Catalog) -> str:
-    items = "\n".join(
-        f"- {i.code}: {i.description} (per {i.unit})" for i in catalog.items.values()
-    )
+    items = "\n".join(f"- {i.code}: {i.description} (per {i.unit})" for i in catalog.items.values())
     slots = "\n".join(f"- {s}" for s in free_slots())
     return f"""Je bent de digitale assistent op de website van {catalog.company_name} in {catalog.city}, een installatiebedrijf (loodgieterswerk, cv, elektra).
 
