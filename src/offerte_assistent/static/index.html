@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo – AI-offerte-assistent</title>
+<style>
+  :root {
+    --bg: #f3f4f6; --kaart: #fff; --tekst: #1f2937; --zacht: #6b7280; --lijn: #e5e7eb;
+    --merk: #0f766e; --merk-licht: #ccfbf1; --klant: #1d4ed8; --waarschuw: #b45309; --ok: #15803d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--tekst); }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: #111827; color: #fff; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #374151; }
+  .badge.live { background: var(--ok); }
+  main { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 20px; padding: 20px; max-width: 1300px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .paneel { background: var(--kaart); border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); display: flex; flex-direction: column; min-height: 0; }
+  .paneel > h2 { margin: 0; padding: 14px 16px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--zacht); border-bottom: 1px solid var(--lijn); }
+
+  /* klant-chat */
+  .chat { height: calc(100vh - 140px); min-height: 480px; }
+  .site-kop { padding: 14px 16px; background: var(--merk); color: #fff; }
+  .site-kop strong { display: block; font-size: 17px; }
+  .site-kop span { font-size: 13px; opacity: .85; }
+  #berichten { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .bericht { max-width: 85%; padding: 9px 12px; border-radius: 14px; white-space: pre-wrap; }
+  .bericht.assistant { background: var(--merk-licht); align-self: flex-start; border-bottom-left-radius: 4px; }
+  .bericht.user { background: var(--klant); color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+  .bericht.typen { color: var(--zacht); font-style: italic; background: none; padding-left: 0; }
+  .bericht.fout { background: #fee2e2; color: #991b1b; align-self: stretch; max-width: none; }
+  form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--lijn); }
+  textarea { flex: 1; resize: none; font: inherit; padding: 8px 10px; border: 1px solid var(--lijn); border-radius: 8px; height: 44px; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 8px 14px; background: var(--merk); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.secundair { background: #e5e7eb; color: var(--tekst); }
+
+  /* installateur-dashboard */
+  .dash { padding-bottom: 16px; }
+  .status { display: flex; align-items: center; gap: 8px; padding: 12px 16px; font-weight: 600; }
+  .stip { width: 10px; height: 10px; border-radius: 50%; background: var(--zacht); }
+  .status.bezig .stip { background: var(--waarschuw); animation: puls 1.2s infinite; }
+  .status.klaar .stip { background: var(--ok); }
+  .status.verstuurd { color: var(--ok); }
+  @keyframes puls { 50% { opacity: .3; } }
+  .blok { padding: 4px 16px 12px; }
+  .blok h3 { font-size: 14px; margin: 12px 0 8px; }
+  dl { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; margin: 0; }
+  dt { color: var(--zacht); }
+  dd { margin: 0; }
+  dd.leeg { color: #d1d5db; }
+  .spoed { color: #b91c1c; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--lijn); vertical-align: top; }
+  th { color: var(--zacht); font-weight: 500; font-size: 12px; }
+  td.getal, th.getal { text-align: right; white-space: nowrap; }
+  td small { color: var(--zacht); display: block; }
+  td input { width: 60px; font: inherit; padding: 2px 4px; text-align: right; border: 1px solid var(--lijn); border-radius: 4px; }
+  tfoot td { border: 0; padding: 4px 6px; }
+  tfoot tr.totaal td { font-weight: 700; font-size: 16px; border-top: 2px solid var(--tekst); padding-top: 8px; }
+  .momenten { display: flex; flex-wrap: wrap; gap: 8px; }
+  .momenten label { border: 1px solid var(--lijn); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 14px; }
+  .momenten input { margin-right: 6px; }
+  .acties { display: flex; gap: 8px; padding: 8px 16px 0; }
+  .hint { color: var(--zacht); font-size: 13px; padding: 0 16px; }
+  .leeg-staat { color: var(--zacht); padding: 24px 16px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Demo: AI-offerte-assistent voor installateurs</h1>
+  <span id="modus" class="badge">…</span>
+</header>
+
+<main>
+  <section class="paneel chat">
+    <h2>Wat de klant ziet (website)</h2>
+    <div class="site-kop"><strong id="bedrijf">Installatiebedrijf</strong><span>Stel uw vraag of vraag een offerte aan – we reageren snel.</span></div>
+    <div id="berichten"></div>
+    <form id="invoer">
+      <textarea id="tekst" placeholder="Bijv.: mijn keukenkraan lekt…" autofocus></textarea>
+      <button id="stuur">Stuur</button>
+    </form>
+  </section>
+
+  <section class="paneel dash">
+    <h2>Wat de installateur ziet (dashboard)</h2>
+    <div id="status" class="status"><span class="stip"></span><span id="status-tekst">Nog geen aanvraag</span></div>
+    <div id="dash-inhoud"><p class="leeg-staat">Zodra een klant begint te chatten, verschijnt hier de aanvraag en de conceptofferte.</p></div>
+  </section>
+</main>
+
+<script>
+const berichten = [];
+let info = null, laatste = null, verstuurd = false;
+const $ = (id) => document.getElementById(id);
+const euro = (n) => "€ " + n.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function start() {
+  info = await (await fetch("/api/info")).json();
+  $("bedrijf").textContent = info.bedrijfsnaam;
+  $("modus").textContent = info.modus === "live" ? "Live AI" : "Demo-modus (zonder AI)";
+  if (info.modus === "live") $("modus").classList.add("live");
+  voegToe("assistant", `Goedendag! U chat met de digitale assistent van ${info.bedrijfsnaam}. Waarmee kunnen we u helpen?`, false);
+}
+
+function voegToe(rol, tekst, inGeschiedenis = true) {
+  const el = document.createElement("div");
+  el.className = "bericht " + rol;
+  el.textContent = tekst;
+  $("berichten").appendChild(el);
+  $("berichten").scrollTop = $("berichten").scrollHeight;
+  if (inGeschiedenis) berichten.push({ role: rol, content: tekst });
+  return el;
+}
+
+$("tekst").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("invoer").requestSubmit(); }
+});
+
+$("invoer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const tekst = $("tekst").value.trim();
+  if (!tekst) return;
+  $("tekst").value = "";
+  voegToe("user", tekst);
+  $("stuur").disabled = true;
+  zetStatus("bezig", "Aanvraag komt binnen – de assistent vraagt door…");
+  const typen = voegToe("typen", "Assistent typt…", false);
+  try {
+    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ berichten }) });
+    const data = await r.json();
+    typen.remove();
+    if (!r.ok) throw new Error(data.fout || r.statusText);
+    voegToe("assistant", data.antwoord);
+    laatste = data;
+    toonDashboard();
+  } catch (err) {
+    typen.remove();
+    berichten.pop();
+    voegToe("fout", "Er ging iets mis: " + err.message, false);
+    zetStatus("", "Fout – probeer opnieuw");
+  } finally {
+    $("stuur").disabled = false;
+    $("tekst").focus();
+  }
+});
+
+function zetStatus(klasse, tekst) {
+  $("status").className = "status " + klasse;
+  $("status-tekst").textContent = tekst;
+}
+
+function toonDashboard() {
+  const d = laatste, a = d.aanvraag || {};
+  const veld = (label, waarde) => `<dt>${label}</dt><dd class="${waarde ? "" : "leeg"}">${waarde ? esc(waarde) : "nog onbekend"}</dd>`;
+  const regels = d.offerte.regels.map((r, i) => `
+      <tr>
+        <td>${esc(r.omschrijving)}<small>${esc(r.toelichting)}</small></td>
+        <td class="getal"><input type="number" min="0" step="0.5" value="${r.aantal}" data-i="${i}"> ${esc(r.eenheid)}</td>
+        <td class="getal">${euro(r.prijs)}</td>
+        <td class="getal" id="bedrag-${i}">${euro(r.bedrag)}</td>
+      </tr>`).join("");
+  const momenten = (d.bezoekmomenten || []).map((m, i) =>
+      `<label><input type="radio" name="moment" value="${esc(m)}" ${i === 0 ? "checked" : ""}>${esc(m)}</label>`).join("");
+
+  $("dash-inhoud").innerHTML = `
+    <div class="blok">
+      <h3>Aanvraag ${a.spoed ? '<span class="spoed">· SPOED</span>' : ""}</h3>
+      <dl>
+        ${veld("Klus", a.samenvatting)}
+        ${veld("Naam", a.naam)}
+        ${veld("Adres", a.adres)}
+        ${veld("Telefoon", a.telefoon)}
+        ${veld("E-mail", a.email)}
+        ${veld("Notities", a.notities_voor_installateur)}
+      </dl>
+    </div>
+    <div class="blok">
+      <h3>Conceptofferte</h3>
+      ${d.offerte.regels.length ? `
+      <table>
+        <thead><tr><th>Omschrijving</th><th class="getal">Aantal</th><th class="getal">Prijs</th><th class="getal">Bedrag</th></tr></thead>
+        <tbody>${regels}</tbody>
+        <tfoot>
+          <tr><td colspan="3" class="getal">Subtotaal</td><td class="getal" id="sub"></td></tr>
+          <tr><td colspan="3" class="getal">BTW ${d.offerte.btw_percentage}%</td><td class="getal" id="btw"></td></tr>
+          <tr class="totaal"><td colspan="3" class="getal">Totaal</td><td class="getal" id="tot"></td></tr>
+        </tfoot>
+      </table>` : '<p class="hint">Nog geen regels.</p>'}
+    </div>
+    ${momenten ? `<div class="blok"><h3>Voorgestelde bezoekmomenten</h3><div class="momenten">${momenten}</div></div>` : ""}
+    <div class="acties">
+      <button id="verzend" ${d.status === "compleet" ? "" : "disabled"}>Controleren &amp; verzenden</button>
+    </div>
+    <p class="hint">Prijzen komen uit de vaste prijslijst; de AI kiest alleen de regels. U past aantallen aan voordat u verstuurt.</p>`;
+
+  $("dash-inhoud").querySelectorAll("input[type=number]").forEach((inp) => inp.addEventListener("input", herbereken));
+  herbereken();
+  const knop = $("verzend");
+  knop.addEventListener("click", () => {
+    verstuurd = true;
+    knop.disabled = true;
+    const moment = document.querySelector("input[name=moment]:checked");
+    zetStatus("verstuurd", "✓ Offerte verstuurd" + (moment ? " met afspraakvoorstel: " + moment.value : "") + " (demo)");
+  });
+  if (d.status === "compleet") zetStatus("klaar", "Klaar om te controleren en te versturen");
+  else zetStatus("bezig", "Aanvraag wordt aangevuld…");
+}
+
+function herbereken() {
+  if (!laatste || !laatste.offerte.regels.length) return;
+  let sub = 0;
+  laatste.offerte.regels.forEach((r, i) => {
+    const inp = document.querySelector(`input[data-i="${i}"]`);
+    const aantal = parseFloat(inp.value) || 0;
+    const bedrag = aantal * r.prijs;
+    sub += bedrag;
+    $("bedrag-" + i).textContent = euro(bedrag);
+  });
+  const btw = sub * laatste.offerte.btw_percentage / 100;
+  $("sub").textContent = euro(sub);
+  $("btw").textContent = euro(btw);
+  $("tot").textContent = euro(sub + btw);
+}
+
+start();
+</script>
+</body>
+</html>

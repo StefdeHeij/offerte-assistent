@@ -1,0 +1,25 @@
+{
+  "bedrijfsnaam": "Installatiebedrijf Demo",
+  "plaats": "Utrecht",
+  "btw_percentage": 21,
+  "artikelen": [
+    {"code": "VOORRIJ", "omschrijving": "Voorrijkosten", "eenheid": "keer", "prijs": 45.00},
+    {"code": "ARBEID", "omschrijving": "Arbeid monteur", "eenheid": "uur", "prijs": 65.00},
+    {"code": "SPOED", "omschrijving": "Spoedtoeslag (binnen 24 uur)", "eenheid": "keer", "prijs": 75.00},
+    {"code": "LEKKAGE-ZOEKEN", "omschrijving": "Lekkage opsporen", "eenheid": "keer", "prijs": 95.00},
+    {"code": "KRAAN-KEUKEN", "omschrijving": "Keukenmengkraan (middenklasse) incl. montage", "eenheid": "stuk", "prijs": 189.00},
+    {"code": "KRAAN-BADKAMER", "omschrijving": "Thermostatische douchekraan incl. montage", "eenheid": "stuk", "prijs": 245.00},
+    {"code": "SIFON", "omschrijving": "Sifon vervangen", "eenheid": "stuk", "prijs": 55.00},
+    {"code": "ONTSTOPPEN", "omschrijving": "Afvoer ontstoppen (tot 10 meter)", "eenheid": "keer", "prijs": 115.00},
+    {"code": "CV-ONDERHOUD", "omschrijving": "Onderhoudsbeurt cv-ketel", "eenheid": "keer", "prijs": 95.00},
+    {"code": "CV-STORING", "omschrijving": "Storing cv-ketel verhelpen (excl. onderdelen)", "eenheid": "keer", "prijs": 110.00},
+    {"code": "CV-BIJVULLEN", "omschrijving": "Cv-installatie bijvullen en ontluchten", "eenheid": "keer", "prijs": 60.00},
+    {"code": "THERMOSTAAT", "omschrijving": "Slimme thermostaat incl. installatie", "eenheid": "stuk", "prijs": 229.00},
+    {"code": "RADIATOR", "omschrijving": "Radiator vervangen (standaardmaat)", "eenheid": "stuk", "prijs": 335.00},
+    {"code": "STOPCONTACT", "omschrijving": "Extra wandcontactdoos incl. bekabeling", "eenheid": "stuk", "prijs": 79.00},
+    {"code": "GROEP", "omschrijving": "Extra groep in meterkast", "eenheid": "stuk", "prijs": 145.00},
+    {"code": "AARDLEK", "omschrijving": "Aardlekschakelaar vervangen", "eenheid": "stuk", "prijs": 165.00},
+    {"code": "LAADPAAL", "omschrijving": "Laadpaal 11 kW incl. aansluiting (tot 10 m kabel)", "eenheid": "stuk", "prijs": 1395.00},
+    {"code": "MATERIAAL", "omschrijving": "Klein materiaal", "eenheid": "post", "prijs": 25.00}
+  ]
+}
