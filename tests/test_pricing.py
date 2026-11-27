@@ -16,7 +16,7 @@ def test_totals_use_catalog_prices_and_vat(catalog):
     )
     assert quote["subtotaal"] == 259.00
     assert quote["btw"] == 54.39  # 21% of 259.00, rounded to the cent
-    assert quote["totaal"] == 313.40
+    assert quote["totaal"] == 313.39
     assert [r["code"] for r in quote["regels"]] == ["VOORRIJ", "KRAAN-KEUKEN", "MATERIAAL"]
 
 
