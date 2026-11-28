@@ -40,3 +40,14 @@ updates:
       # uv: bumped by hand, together with uv_build in pyproject.toml and the uv version in CI.
       - dependency-name: astral-sh/uv
         update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+
+  # Terraform providers in infra/ (pinned in .terraform.lock.hcl).
+  - package-ecosystem: terraform
+    directory: /infra
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7 # wait a week before adopting a new release (supply-chain safety)
+    groups:
+      terraform:
+        patterns: ["*"]

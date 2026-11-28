@@ -15,7 +15,7 @@ the installer changes a quantity; moving that to the server is on the list.)
 
 > Status: work in progress. Done: tests, CI, a Docker image, structured logs, rate limits,
 > cost caps, a fallback without AI, AI evaluations and infrastructure as code (running on Cloud
-> Run). Automatic deployment and monitoring follow step by step.
+> Run, deployed automatically). Monitoring follows.
 
 ## Run locally
 
@@ -127,6 +127,10 @@ The app runs on Google Cloud Run in `europe-west4` (the Netherlands). Everything
 (image registry, Cloud Run service, its own service account, a budget alert) is Terraform code
 in [`infra/`](infra/README.md), with the state in a versioned bucket. The service scales to zero
 and runs at most one instance, because the rate limits and cost caps are kept in memory.
+
+Every push to `main` that passes all checks is deployed automatically: GitHub Actions signs in to
+Google Cloud without a stored key (Workload Identity Federation), pushes the exact image that was
+tested and scanned, rolls it out and smoke-tests the public URL.
 
 ## Tests
 

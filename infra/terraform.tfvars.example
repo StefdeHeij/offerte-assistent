@@ -5,3 +5,4 @@ billing_account = "XXXXXX-XXXXXX-XXXXXX"
 # monthly_budget       = 10
 # app_mode             = "mock"
 # max_cost_per_day_usd = "1.00"
+github_repository_id = "123456789"  # gh api repos/OWNER/REPO --jq .id

@@ -34,6 +34,11 @@ resource "google_artifact_registry_repository" "images" {
   format        = "DOCKER"
   description   = "Docker images of the offerte-assistent app"
 
+  # A tag can't be moved to another image once pushed.
+  docker_config {
+    immutable_tags = true
+  }
+
   # Delete images older than 30 days, except the 10 newest: storage costs stay near zero.
   cleanup_policy_dry_run = false
   cleanup_policies {

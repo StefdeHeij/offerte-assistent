@@ -11,11 +11,16 @@ on:
 permissions:
   contents: read
 
-# On a pull request, a newer push cancels the run that is still going.
-# On main every commit keeps its own result.
+# On a pull request, a newer push cancels the run that is still going. On main a running
+# workflow is never cancelled; if several pushes queue up, the newest one wins.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# "bash" (instead of the default) also fails a step when any command in a pipe fails.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   test:
@@ -75,7 +80,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Build only: nothing is pushed to a registry yet (that is step 6, deployment).
+      # Build only. On main the deploy job below pushes this same image.
       # "load" makes the image available to the next steps on this runner.
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -117,3 +122,130 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           version: v0.76.2
+
+      # Only on main: hand the exact image that was just tested and scanned to the deploy job,
+      # so what goes live is byte for byte what passed the checks.
+      - name: Save image for deployment
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save offerte-assistent:ci > image.tar
+
+      - name: Upload image for deployment
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: image.tar
+          retention-days: 1
+
+  terraform:
+    name: Check infrastructure code
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      # No cloud access here: only formatting and whether the configuration is valid.
+      - name: Format and validate
+        working-directory: infra
+        run: |
+          terraform fmt -check -diff
+          terraform init -backend=false -input=false
+          terraform validate
+
+  # Continuous deployment: every push to main that passes all checks goes live.
+  deploy:
+    name: Deploy to Cloud Run
+    needs: [test, docker, terraform]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # lets the job ask GitHub for a signed token that Google can check
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false # never stop a deployment halfway
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      # Not secret: these only say where to deploy. Access comes from the token exchange.
+      WORKLOAD_IDENTITY_PROVIDER: projects/429479607463/locations/global/workloadIdentityPools/github/providers/github-actions
+      SERVICE_ACCOUNT: github-deployer@offerte-assistent-516111.iam.gserviceaccount.com
+      REGION: europe-west4
+      SERVICE: offerte-assistent
+      IMAGE: europe-west4-docker.pkg.dev/offerte-assistent-516111/offerte-assistent/app:${{ github.sha }}
+
+    steps:
+      - name: Download tested image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+
+      - name: Load image
+        run: docker load < image.tar
+
+      # Keyless: GitHub's token is exchanged for a short-lived Google token (Workload Identity Federation).
+      - name: Sign in to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ env.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          skip_install: true # the runner image already has gcloud; drop this if GitHub ever removes it
+
+      # Deploy by digest (the image's content hash), not by tag: a tag can be moved, a digest
+      # always means exactly the image that was tested.
+      - name: Push image
+        id: push
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker tag offerte-assistent:ci "$IMAGE"
+          docker push "$IMAGE"
+          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")" >> "$GITHUB_OUTPUT"
+
+      # The new revision starts without traffic, reachable only through its own "candidate" URL.
+      # Cloud Run first waits for its startup probe; if that fails, nothing changes for visitors.
+      - name: Deploy new revision (no traffic yet)
+        id: candidate
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.image }}
+        run: |
+          gcloud run services update "$SERVICE" --region "$REGION" --image "$IMAGE_DIGEST" \
+            --no-traffic --tag candidate --quiet
+          url=$(gcloud run services describe "$SERVICE" --region "$REGION" --format json \
+            | jq -r '.status.traffic[] | select(.tag == "candidate") | .url')
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # Smoke test the new revision from outside, before any visitor sees it.
+      # (/healthz is reserved by Cloud Run's front end; /health isn't.)
+      - name: Smoke test new revision
+        env:
+          URL: ${{ steps.candidate.outputs.url }}
+        run: |
+          check() { curl --fail --silent --show-error --max-time 20 --retry 5 --retry-delay 3 --retry-all-errors "$@"; }
+          check "$URL/health" | grep -q '"status":"ok"'
+          check --output /dev/null "$URL/"
+          check "$URL/api/info" | grep -q '"bedrijfsnaam"'
+
+      # Only now move all traffic to the new revision. If the smoke test failed, this step
+      # doesn't run and visitors keep the previous version.
+      - name: Switch traffic to new revision
+        id: deploy
+        run: |
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" --to-latest --quiet
+          url=$(gcloud run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')
+          echo "url=$url" >> "$GITHUB_OUTPUT"

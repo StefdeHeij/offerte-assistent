@@ -8,6 +8,7 @@ Everything the app needs in Google Cloud is described here as code:
 | Service account `offerte-assistent-app` | the app's own identity, with no project roles |
 | Cloud Run service | runs the container; public, scales to zero, at most one instance (the rate limits and cost caps are in memory), health probes on `/healthz` |
 | Billing budget | e-mail at 50%, 90% and 100% of the monthly budget |
+| Workload identity pool + `github-deployer` service account | lets GitHub Actions deploy without a stored key (see below) |
 
 Region `europe-west4` (Eemshaven, the Netherlands): close to the users, data stays in the EU.
 
@@ -50,6 +51,29 @@ terraform apply
 ```
 
 `terraform plan` only shows what would change; `apply` makes the changes after you type `yes`.
+
+## Automatic deployment (GitHub Actions)
+
+`github.tf` links GitHub Actions to Google Cloud without a key (Workload Identity Federation):
+GitHub gives each run a short-lived signed token, and Google accepts it only for this repository
+(by numeric ID), the `main` branch and a push. The run then acts as the `github-deployer`
+service account, which may push to this image repository, deploy this one Cloud Run service,
+and act as the app's service account, and nothing else.
+
+Google additionally checks that the token comes from the `ci.yml` workflow and its `production`
+environment. In GitHub, limit that environment to `main` (Settings > Environments > production >
+Deployment branches and tags > Selected branches: `main`), so GitHub enforces it too.
+
+On every push to `main` that passes the tests, the image scan and the Terraform checks, the
+`deploy` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml):
+
+1. pushes the exact image that was tested and scanned, and deploys it by digest;
+2. starts the new revision **without traffic**, reachable only on its own `candidate` URL;
+3. smoke-tests that URL from outside (`/health`, the page, `/api/info`);
+4. only then moves all traffic to it. If any step fails, visitors keep the previous version.
+
+To roll back by hand: `gcloud run services update-traffic offerte-assistent --region europe-west4
+--to-revisions=<previous-revision>=100` (`gcloud run revisions list` shows the revisions).
 
 ## Deploying the app by hand
 
