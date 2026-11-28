@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
+from . import federation
+
 MODES = ("mock", "live")
 
 
@@ -70,13 +72,17 @@ def load_settings() -> Settings:
 
     A typo in APP_MODE must never silently switch on the paid API, so unknown values
     and live mode without credentials stop the app at startup. A sign-in made with
-    `ant auth login` counts only when APP_MODE=live is set explicitly.
+    `ant auth login`, or the keyless sign-in on Cloud Run (federation.py), counts only
+    when APP_MODE=live is set explicitly.
     """
     mode = os.environ.get("APP_MODE", "").strip().lower()
     if not mode:
         return Settings(mode="live" if _has_credentials() else "mock", **_limits())
     if mode not in MODES:
         raise ValueError(f"APP_MODE must be one of {MODES}, got {mode!r}")
-    if mode == "live" and not (_has_credentials() or _has_cli_login()):
-        raise ValueError("APP_MODE=live needs `ant auth login`, ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN")
+    if mode == "live" and not (_has_credentials() or federation.configured() or _has_cli_login()):
+        raise ValueError(
+            "APP_MODE=live needs `ant auth login`, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN"
+            " or the Anthropic federation settings on Cloud Run"
+        )
     return Settings(mode=mode, **_limits())

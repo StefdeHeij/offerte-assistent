@@ -17,6 +17,14 @@ locals {
 
 data "google_project" "this" {}
 
+locals {
+  anthropic_federation = {
+    ANTHROPIC_FEDERATION_RULE_ID = var.anthropic_federation_rule_id
+    ANTHROPIC_ORGANIZATION_ID    = var.anthropic_organization_id
+    ANTHROPIC_SERVICE_ACCOUNT_ID = var.anthropic_service_account_id
+  }
+}
+
 # ---------------------------------------------------------------- APIs
 
 resource "google_project_service" "services" {
@@ -86,7 +94,7 @@ resource "google_cloud_run_v2_service" "app" {
 
   template {
     service_account                  = google_service_account.app.email
-    timeout                          = "120s" # a Claude turn takes at most about 91 s
+    timeout                          = "180s" # a Claude turn: at most ~91 s, plus a token renewal
     max_instance_request_concurrency = 20
 
     scaling {
@@ -119,6 +127,16 @@ resource "google_cloud_run_v2_service" "app" {
       env {
         name  = "MAX_COST_PER_DAY_USD"
         value = var.max_cost_per_day_usd
+      }
+
+      # Sign-in at Anthropic without a key (see src/offerte_assistent/federation.py).
+      # None of these is secret; only set once the federation rule exists.
+      dynamic "env" {
+        for_each = { for name, value in local.anthropic_federation : name => value if value != "" }
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
 
       startup_probe {

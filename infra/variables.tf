@@ -41,3 +41,37 @@ variable "max_cost_per_day_usd" {
   type        = string
   default     = "1.00"
 }
+
+# From the Anthropic Console (Workload identity > Google Cloud). IDs, not secrets.
+variable "anthropic_federation_rule_id" {
+  description = "Anthropic federation rule (fdrl_...) that lets the app's service account sign in."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.anthropic_federation_rule_id == "" || can(regex("^fdrl_", var.anthropic_federation_rule_id))
+    error_message = "anthropic_federation_rule_id must start with fdrl_, or be empty."
+  }
+}
+
+variable "anthropic_organization_id" {
+  description = "Anthropic organization ID (UUID)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.anthropic_organization_id == "" || can(regex("^[0-9a-f-]{36}$", var.anthropic_organization_id))
+    error_message = "anthropic_organization_id must be a UUID, or be empty."
+  }
+}
+
+variable "anthropic_service_account_id" {
+  description = "Anthropic service account (svac_...) the rule targets."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.anthropic_service_account_id == "" || can(regex("^svac_", var.anthropic_service_account_id))
+    error_message = "anthropic_service_account_id must start with svac_, or be empty."
+  }
+}

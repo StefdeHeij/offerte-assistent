@@ -6,3 +6,7 @@ billing_account = "XXXXXX-XXXXXX-XXXXXX"
 # app_mode             = "mock"
 # max_cost_per_day_usd = "1.00"
 github_repository_id = "123456789"  # gh api repos/OWNER/REPO --jq .id
+# From the Anthropic Console, step 6c (not secret):
+# anthropic_federation_rule_id = "fdrl_..."
+# anthropic_organization_id    = "00000000-0000-0000-0000-000000000000"
+# anthropic_service_account_id = "svac_..."

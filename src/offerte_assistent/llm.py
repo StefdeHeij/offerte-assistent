@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from decimal import Decimal
 
+from . import federation
 from .catalog import Catalog
 from .limits import cost_usd
 from .schedule import free_slots
@@ -22,7 +23,9 @@ MAX_TOKENS = 2000
 TIMEOUT = 45.0
 # We retry ourselves instead of letting the SDK do it: the SDK would wait as long as a
 # 429 response's "retry-after" header asks, without a limit. Ours is bounded:
-# at most ATTEMPTS x TIMEOUT + RETRY_DELAY, about 91 seconds.
+# at most ATTEMPTS x TIMEOUT + RETRY_DELAY, about 91 seconds, plus on Cloud Run the keyless
+# sign-in when its token is renewed (normally well under a second, at worst about a minute).
+# Cloud Run's request timeout (infra/main.tf) leaves room for both.
 ATTEMPTS = 2
 RETRY_DELAY = 1.0
 
@@ -130,6 +133,8 @@ def _create(**kwargs):
     """Call the API, retrying once on a temporary error. Logs every attempt, without content."""
     import anthropic
 
+    global _client
+
     for attempt in range(1, ATTEMPTS + 1):
         start = time.perf_counter()
         try:
@@ -148,6 +153,10 @@ def _create(**kwargs):
                     "duration_ms": round((time.perf_counter() - start) * 1000),
                 },
             )
+            if isinstance(exc, anthropic.AuthenticationError):
+                # The access token was refused (revoked, rule changed). Start over with a new
+                # client, so the next request signs in again instead of reusing the cached token.
+                _client = None
             if attempt < ATTEMPTS and _is_retryable(exc):
                 time.sleep(RETRY_DELAY)
                 continue
@@ -181,8 +190,12 @@ def ai_reply(
     global _client
     if _client is None:
         try:
-            client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=0)
-        except anthropic.AnthropicError as exc:  # e.g. a broken sign-in configuration
+            # On Cloud Run: sign in with the app's Google identity, no key (see federation.py).
+            # Elsewhere: whatever the SDK finds (`ant auth login`, ANTHROPIC_API_KEY, ...).
+            extra = {"credentials": federation.credentials()} if federation.configured() else {}
+            client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=0, **extra)
+        # e.g. a broken sign-in configuration; ValueError/KeyError for bad settings
+        except (anthropic.AnthropicError, ValueError, KeyError) as exc:
             raise ClaudeUnavailable(type(exc).__name__) from None
         if not (client.api_key or client.auth_token or client.credentials):
             raise ClaudeUnavailable("no credentials")  # nothing to sign in with: don't even try
