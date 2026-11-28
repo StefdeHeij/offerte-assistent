@@ -51,6 +51,22 @@ app runs as an unprivileged user, Docker checks `/healthz`, and the port comes f
 (default 8000) so the same image runs on Cloud Run. Base images are pinned to a digest, and
 the final stage installs the latest Debian security fixes on every CI build.
 
+## Logging and resilience
+
+- **Structured logs.** Every log line is one JSON object on stdout, the format Google Cloud
+  Logging reads directly. Each request gets an ID (also returned as the `X-Request-ID` header)
+  that appears on all of its log lines. Each Claude call logs its duration, token counts and stop reason.
+- **Privacy.** The app's logs never contain what customers type (names, addresses, phone
+  numbers) or client IP addresses. Uvicorn's access log is replaced by a request log without
+  them, API errors are logged by type and status code only, and the HTTP libraries stay quiet
+  even at debug level. (Cloud Run keeps its own request log with IP addresses; its retention is
+  set with the infrastructure.)
+- **Timeouts and retries.** Each Claude call times out after 45 seconds and is retried once on
+  a temporary error (connection, rate limit, server error), so a turn never waits more than
+  about 91 seconds. Replies are capped at 2,000 tokens.
+
+The live path is tested with a fake Claude client. It has not run against the real API yet.
+
 ## Tests
 
 ```bash

@@ -5,11 +5,25 @@ with the customer, and the frontend reads these keys.
 """
 
 import json
+import logging
+import time
 
 from .catalog import Catalog
 from .schedule import free_slots
 
 MODEL = "claude-opus-5-5"
+
+# One reply is a few hundred tokens. A low cap limits the damage if the model runs on.
+MAX_TOKENS = 2000
+# Seconds per attempt, enough for a full 2,000-token reply.
+TIMEOUT = 45.0
+# We retry ourselves instead of letting the SDK do it: the SDK would wait as long as a
+# 429 response's "retry-after" header asks, without a limit. Ours is bounded:
+# at most ATTEMPTS x TIMEOUT + RETRY_DELAY, about 91 seconds.
+ATTEMPTS = 2
+RETRY_DELAY = 1.0
+
+log = logging.getLogger(__name__)
 
 REPLY_SCHEMA = {
     "type": "object",
@@ -92,16 +106,71 @@ Vrije momenten in de agenda:
 _client = None
 
 
+class ClaudeUnavailable(Exception):
+    """The Claude API could not be reached or returned an error.
+
+    Its message names only the error type and status code. The SDK's own error text
+    can quote the request, and that could contain what the customer typed.
+    """
+
+
+def _is_retryable(exc: Exception) -> bool:
+    import anthropic
+
+    if isinstance(exc, anthropic.APIConnectionError):  # includes timeouts
+        return True
+    return isinstance(exc, anthropic.APIStatusError) and (exc.status_code in (408, 409, 429) or exc.status_code >= 500)
+
+
+def _create(**kwargs):
+    """Call the API, retrying once on a temporary error. Logs every attempt, without content."""
+    import anthropic
+
+    for attempt in range(1, ATTEMPTS + 1):
+        start = time.perf_counter()
+        try:
+            response = _client.beta.messages.create(**kwargs)
+        except anthropic.APIError as exc:
+            status = getattr(exc, "status_code", None)
+            log.warning(
+                "claude call failed",
+                extra={
+                    "attempt": attempt,
+                    "error": type(exc).__name__,
+                    "status_code": status,
+                    "api_request_id": getattr(exc, "request_id", None),
+                    "duration_ms": round((time.perf_counter() - start) * 1000),
+                },
+            )
+            if attempt < ATTEMPTS and _is_retryable(exc):
+                time.sleep(RETRY_DELAY)
+                continue
+            raise ClaudeUnavailable(f"{type(exc).__name__} (status {status})") from None
+        log.info(
+            "claude call",
+            extra={
+                "attempt": attempt,
+                "model": response.model,
+                "stop_reason": response.stop_reason,
+                "input_tokens": response.usage.input_tokens,
+                "output_tokens": response.usage.output_tokens,
+                "duration_ms": round((time.perf_counter() - start) * 1000),
+            },
+        )
+        return response
+    raise AssertionError("unreachable")
+
+
 def ai_reply(messages: list[dict], catalog: Catalog) -> dict:
     import anthropic  # imported lazily so mock mode never touches the SDK
 
     global _client
     if _client is None:
-        _client = anthropic.Anthropic()
+        _client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=0)
 
-    response = _client.beta.messages.create(
+    response = _create(
         model=MODEL,
-        max_tokens=16000,
+        max_tokens=MAX_TOKENS,
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",  # if Claude declines, the API retries on a fallback model
         system=system_prompt(catalog),
