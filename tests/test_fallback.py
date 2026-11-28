@@ -1,4 +1,5 @@
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -262,5 +263,35 @@ def test_missing_api_key_counts_as_unavailable(monkeypatch, catalog):
 
     monkeypatch.setattr(llm, "_client", None)
     monkeypatch.setattr(anthropic, "Anthropic", no_key)
+    with pytest.raises(ClaudeUnavailable):
+        llm.ai_reply([user("hallo")], catalog)
+
+
+@pytest.mark.parametrize("error", ["CredentialsError", "WorkloadIdentityError"])
+def test_sign_in_problem_counts_as_unavailable(monkeypatch, catalog, error):
+    import anthropic
+    from anthropic.lib.credentials import WorkloadIdentityError
+
+    from offerte_assistent import llm
+
+    exc = anthropic.CredentialsError("expired") if error == "CredentialsError" else WorkloadIdentityError("x")
+
+    def create(**_):
+        raise exc
+
+    monkeypatch.setattr(llm, "_client", SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create))))
+    with pytest.raises(ClaudeUnavailable):
+        llm.ai_reply([user("hallo")], catalog)
+
+
+def test_no_credentials_at_all_counts_as_unavailable(monkeypatch, catalog):
+    import anthropic
+
+    from offerte_assistent import llm
+
+    monkeypatch.setattr(llm, "_client", None)
+    monkeypatch.setattr(
+        anthropic, "Anthropic", lambda **_: SimpleNamespace(api_key=None, auth_token=None, credentials=None)
+    )
     with pytest.raises(ClaudeUnavailable):
         llm.ai_reply([user("hallo")], catalog)

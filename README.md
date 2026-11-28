@@ -29,8 +29,12 @@ APP_MODE=mock uv run uvicorn offerte_assistent.main:app --reload
 Open http://localhost:8000.
 
 - `APP_MODE=mock` runs a fixed scenario without AI and without cost.
-- `APP_MODE=live` calls Claude and needs `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`).
-- Without `APP_MODE`, the app runs live only when Anthropic credentials are present.
+- `APP_MODE=live` calls Claude. On your own machine, sign in once with the
+  [`ant` CLI](https://github.com/anthropics/anthropic-cli) (`ant auth login`): the SDK uses that
+  sign-in, so no API key is needed (`ant` keeps the sign-in in your user profile).
+  `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) also works. If the sign-in expires, the app
+  keeps running and the chat falls back to the questionnaire.
+- Without `APP_MODE`, the app runs live only when `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is set.
 - Any other value, or `live` without credentials, stops the app at startup, so a typo never
   switches on the paid API by accident.
 

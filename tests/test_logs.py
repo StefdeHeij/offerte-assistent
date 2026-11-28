@@ -115,6 +115,9 @@ def test_client_has_timeout_and_no_sdk_retries(monkeypatch, catalog):
     created = {}
 
     class FakeAnthropic:
+        api_key = "test-key"
+        auth_token = credentials = None
+
         def __init__(self, **kwargs):
             created.update(kwargs)
             self.beta = SimpleNamespace(messages=FakeMessages())

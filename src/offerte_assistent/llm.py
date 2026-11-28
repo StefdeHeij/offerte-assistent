@@ -133,7 +133,9 @@ def _create(**kwargs):
         start = time.perf_counter()
         try:
             response = _client.beta.messages.create(**kwargs)
-        except anthropic.APIError as exc:
+        # APIError covers HTTP and connection errors. Its parent AnthropicError also covers
+        # sign-in problems, such as an expired `ant` login that can't be refreshed.
+        except anthropic.AnthropicError as exc:
             status = getattr(exc, "status_code", None)
             log.warning(
                 "claude call failed",
@@ -172,9 +174,12 @@ def ai_reply(messages: list[dict], catalog: Catalog, on_cost: Callable[[Decimal]
     global _client
     if _client is None:
         try:
-            _client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=0)
-        except anthropic.AnthropicError as exc:  # e.g. no API key: Claude can't be used at all
+            client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=0)
+        except anthropic.AnthropicError as exc:  # e.g. a broken sign-in configuration
             raise ClaudeUnavailable(type(exc).__name__) from None
+        if not (client.api_key or client.auth_token or client.credentials):
+            raise ClaudeUnavailable("no credentials")  # nothing to sign in with: don't even try
+        _client = client
 
     response = _create(
         model=MODEL,

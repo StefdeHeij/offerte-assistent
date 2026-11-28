@@ -24,6 +24,19 @@ def _has_credentials() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
 
 
+def _has_cli_login() -> bool:
+    """True if the Anthropic SDK finds a sign-in of its own, such as one made with
+    `ant auth login`. Asks the SDK itself, so the answer matches what it will use.
+    That reads only the non-secret profile settings, never the tokens."""
+    import anthropic
+    from anthropic.lib.credentials import default_credentials
+
+    try:
+        return default_credentials() is not None
+    except anthropic.AnthropicError:  # e.g. a profile is named but its config is missing
+        return False
+
+
 def _number(name: str, default, kind, minimum):
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -53,16 +66,17 @@ def _limits() -> dict:
 
 
 def load_settings() -> Settings:
-    """APP_MODE=mock|live wins; without it, run live only when Anthropic credentials are present.
+    """APP_MODE=mock|live wins; without it, run live only when an API key or token is set.
 
     A typo in APP_MODE must never silently switch on the paid API, so unknown values
-    and live mode without credentials stop the app at startup.
+    and live mode without credentials stop the app at startup. A sign-in made with
+    `ant auth login` counts only when APP_MODE=live is set explicitly.
     """
     mode = os.environ.get("APP_MODE", "").strip().lower()
     if not mode:
         return Settings(mode="live" if _has_credentials() else "mock", **_limits())
     if mode not in MODES:
         raise ValueError(f"APP_MODE must be one of {MODES}, got {mode!r}")
-    if mode == "live" and not _has_credentials():
-        raise ValueError("APP_MODE=live needs ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN")
+    if mode == "live" and not (_has_credentials() or _has_cli_login()):
+        raise ValueError("APP_MODE=live needs `ant auth login`, ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN")
     return Settings(mode=mode, **_limits())
