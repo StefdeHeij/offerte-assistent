@@ -1,6 +1,7 @@
 # Copy to terraform.tfvars (which git ignores) and fill in.
 project_id      = "your-project-id"
 billing_account = "XXXXXX-XXXXXX-XXXXXX"
+alert_email     = "you@example.com"
 # region             = "europe-west4"
 # monthly_budget       = 10
 # app_mode             = "mock"

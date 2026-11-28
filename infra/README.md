@@ -9,8 +9,10 @@ Everything the app needs in Google Cloud is described here as code:
 | Cloud Run service | runs the container; public, scales to zero, at most one instance (the rate limits and cost caps are in memory), health probes on `/healthz` |
 | Billing budget | e-mail at 50%, 90% and 100% of the monthly budget |
 | Workload identity pool + `github-deployer` service account | lets GitHub Actions deploy without a stored key (see below) |
+| Log-based metrics, uptime check, alerts, dashboard | monitoring (see below) |
 
-Region `europe-west4` (Eemshaven, the Netherlands): close to the users, data stays in the EU.
+Region `europe-west4` (Eemshaven, the Netherlands): close to the users, and the app and its logs
+stay in the EU. The chat text itself goes to Anthropic's API (US) for the AI replies.
 
 **Limits, honestly.** The app's rate limits and day cap live in memory, so they start again after
 a restart or after Cloud Run scales to zero (about 15 minutes without traffic). They stop runaway
@@ -94,6 +96,23 @@ Setting it up:
 
 None of these IDs is a secret. Keep a monthly spend limit in the Anthropic Console: it is the
 hard limit on what the public chat can cost.
+
+## Monitoring
+
+`monitoring.tf` adds a dashboard ("offerte-assistent" under Monitoring > Dashboards; `terraform
+output dashboard_url`) and e-mail alerts to `alert_email`:
+
+| Alert | Fires when |
+|---|---|
+| is down | `/health` fails from at least two of three regions (checked every 5 minutes) |
+| server errors | more than 3 responses with status 5xx in 5 minutes |
+| falls back to the questionnaire | more than 3 conversations switch to it in 15 minutes (Claude unreachable, circuit open, cost cap) |
+| unusual AI usage | more than 60 Claude calls in an hour |
+| logged an error | any log line with severity ERROR from the app or uvicorn (at most one e-mail an hour) |
+
+The metrics are counted from the app's JSON log lines (log-based metrics), so the app needed no
+changes. On the very first apply, an alert can fail with "metric not found" because a new
+log-based metric takes a minute to become available; run `terraform apply` again.
 
 ## Deploying the app by hand
 

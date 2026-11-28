@@ -9,6 +9,8 @@ locals {
     "billingbudgets.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "serviceusage.googleapis.com",
+    "monitoring.googleapis.com",
+    "logging.googleapis.com",
     # For the GitHub Actions link without keys (step 6b):
     "iamcredentials.googleapis.com",
     "sts.googleapis.com",

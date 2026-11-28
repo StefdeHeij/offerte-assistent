@@ -13,9 +13,10 @@ request. The installer sees a draft quote on a dashboard, checks it and sends it
 totals and VAT with exact decimal arithmetic. (The dashboard recalculates in the browser when
 the installer changes a quantity; moving that to the server is on the list.)
 
-> Status: work in progress. Done: tests, CI, a Docker image, structured logs, rate limits,
-> cost caps, a fallback without AI, AI evaluations and infrastructure as code (running on Cloud
-> Run, deployed automatically). Monitoring follows.
+> Status: all seven steps are done: tests, CI, a Docker image, resilience (structured logs, rate
+> limits, cost caps, a fallback without AI), AI evaluations, infrastructure as code with automatic
+> keyless deployment to Cloud Run, and monitoring. The write-up (in Dutch):
+> [docs/case-study.md](docs/case-study.md).
 
 ## Run locally
 

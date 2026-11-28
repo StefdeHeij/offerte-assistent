@@ -59,7 +59,7 @@ its own explanation. Both are fixed; the judge is now Claude Sonnet 5.5.
 ## Running it (costs money)
 
 Needs a Claude sign-in (`ant auth login`) or `ANTHROPIC_API_KEY`. A full run is 22 cases x 2
-reps and costs about $1 (Opus replies) plus about $0.20 (judge).
+reps and costs about $1: about $0.80 for the Opus replies and $0.20 for the judge.
 
 ```bash
 uv run python evals/run_eval.py --variant pilot --limit 4 --reps 1   # trial run
