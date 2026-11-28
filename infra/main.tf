@@ -158,10 +158,14 @@ resource "google_cloud_run_v2_service" "app" {
     }
   }
 
+  # Not ignored: template.revision. A deployment that tags its revision ("candidate") gives it a
+  # name, and `terraform plan` then shows that name going back to null. Applying that is
+  # harmless: Cloud Run creates a revision with a new generated name and the same image. Ignoring
+  # the field instead makes Terraform resend the old name with new settings, which Cloud Run
+  # refuses ("revision ... with different configuration already exists").
   lifecycle {
     ignore_changes = [
       template[0].containers[0].image, # set by deployments (gcloud run deploy / GitHub Actions)
-      template[0].revision,            # named by gcloud when a deployment tags the new revision
       client,
       client_version,
     ]

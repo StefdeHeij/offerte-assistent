@@ -75,6 +75,26 @@ On every push to `main` that passes the tests, the image scan and the Terraform 
 To roll back by hand: `gcloud run services update-traffic offerte-assistent --region europe-west4
 --to-revisions=<previous-revision>=100` (`gcloud run revisions list` shows the revisions).
 
+## Signing in to Anthropic without a key (live mode)
+
+In live mode the app on Cloud Run calls Claude without an API key. It asks Google's metadata
+server for a short-lived identity token of its own service account and trades it at Anthropic
+for an access token ([`federation.py`](../src/offerte_assistent/federation.py)). An Anthropic
+federation rule allows exactly this service account (matched on its numeric ID and e-mail) to sign
+in to one workspace, as a dedicated Anthropic service account.
+
+Setting it up:
+
+1. Anthropic Console > Workload identity > Connect workload > Google Cloud. Fill in the app's
+   service account e-mail and unique ID (`terraform output`), the project ID, and only the
+   workspace the app should use.
+2. Put the IDs the wizard shows in `terraform.tfvars` (`anthropic_federation_rule_id`,
+   `anthropic_service_account_id`, `anthropic_organization_id`) with `app_mode = "live"`, then
+   `terraform apply`.
+
+None of these IDs is a secret. Keep a monthly spend limit in the Anthropic Console: it is the
+hard limit on what the public chat can cost.
+
 ## Deploying the app by hand
 
 Terraform creates the service with a placeholder image. A deployment sets the real image, and

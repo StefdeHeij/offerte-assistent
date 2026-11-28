@@ -130,7 +130,11 @@ and runs at most one instance, because the rate limits and cost caps are kept in
 
 Every push to `main` that passes all checks is deployed automatically: GitHub Actions signs in to
 Google Cloud without a stored key (Workload Identity Federation), pushes the exact image that was
-tested and scanned, rolls it out and smoke-tests the public URL.
+tested and scanned, starts it without traffic, smoke-tests it, and only then moves the traffic.
+
+The app itself also calls Claude without an API key: on Cloud Run it proves its Google identity
+to Anthropic, which allows exactly that service account (Anthropic Workload Identity Federation).
+There is no secret in the repository, in GitHub or in Google Cloud.
 
 ## Tests
 
