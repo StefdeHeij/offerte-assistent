@@ -65,6 +65,24 @@ the final stage installs the latest Debian security fixes on every CI build.
   a temporary error (connection, rate limit, server error), so a turn never waits more than
   about 91 seconds. Replies are capped at 2,000 tokens.
 
+- **Rate limits.** Each client (IP address) can send 10 chat messages per minute and 100 per
+  day; above that the API answers `429` with a `Retry-After` header. IPv6 clients are limited per
+  /64 network, because one customer usually has a whole range of addresses. On Cloud Run the
+  client address is the last entry of `X-Forwarded-For`, added by Google's front end
+  (`TRUSTED_PROXY_HOPS` defaults to 1 there; behind an extra load balancer set it to 2). Entries
+  a client adds itself are ignored.
+- **Cost per conversation.** Every Claude call's cost is calculated from its token counts and
+  logged per conversation (the page sends a random `gesprek_id`). A conversation stops at
+  $0.50 and the whole app at $5 per day (UTC). Before each call a worst-case estimate is
+  booked against both caps, so parallel requests can't overshoot them; afterwards the real
+  cost replaces it. The day cap protects the bill; the conversation cap stops runaway
+  conversations (a client can always start a new one). Expected cost: about $0.10–0.15 per
+  conversation, not yet measured. The counters are in memory, so they reset when the app
+  restarts: the hard backstop is the spend limit in the Anthropic Console.
+
+All limits can be changed with environment variables: `RATE_LIMIT_PER_MINUTE`,
+`RATE_LIMIT_PER_DAY`, `MAX_COST_PER_CONVERSATION_USD`, `MAX_COST_PER_DAY_USD`, `TRUSTED_PROXY_HOPS`.
+
 The live path is tested with a fake Claude client. It has not run against the real API yet.
 
 ## Tests

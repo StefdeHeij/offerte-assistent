@@ -6,18 +6,20 @@ Run locally:  uv run uvicorn offerte_assistent.main:app --reload
 import logging
 import time
 import uuid
+from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .catalog import load_catalog
 from .config import load_settings
-from .llm import ai_reply
+from .limits import Budget, RateLimiter, client_key, cost_usd
+from .llm import MAX_TOKENS, ai_reply
 from .logs import request_id, setup_logging
 from .mock import mock_reply
 from .pricing import calculate_quote
@@ -26,12 +28,16 @@ STATIC = Path(__file__).parent / "static"
 MAX_MESSAGES = 30  # only the most recent turns are sent to the model
 MAX_CHARS = 4000  # per message
 UNAVAILABLE = "De assistent is even niet bereikbaar."
+SYSTEM_PROMPT_TOKENS = 3000  # generous: the prompt with price list and free slots
+TOO_MANY = "U stuurt veel berichten achter elkaar. Probeer het over een paar minuten opnieuw."
 
 setup_logging()
 log = logging.getLogger("offerte_assistent")
 
 settings = load_settings()
 catalog = load_catalog()
+rate_limiter = RateLimiter(settings.rate_per_minute, settings.rate_per_day)
+budget = Budget(settings.max_cost_per_conversation, settings.max_cost_per_day)
 app = FastAPI(title="Offerte-assistent", docs_url=None, redoc_url=None)
 
 
@@ -77,6 +83,8 @@ class Message(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    # Random ID the page creates when a conversation starts; used to track its cost.
+    gesprek_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{8,64}$")]
     berichten: list[Message]
 
 
@@ -115,6 +123,31 @@ def info() -> dict:
     }
 
 
+def client_address(request: Request) -> str:
+    """The visitor's IP address, used only as a key for the rate limit (never logged).
+
+    Behind a proxy the connection comes from the proxy, which appends the real address to
+    X-Forwarded-For. Only the entries added by our own proxies can be trusted: anything
+    further left was sent by the client and can be forged.
+    """
+    hops = settings.trusted_proxy_hops
+    if hops:
+        # A client can send several X-Forwarded-For headers: read them all, in order.
+        joined = ",".join(request.headers.getlist("x-forwarded-for"))
+        forwarded = [a.strip() for a in joined.split(",") if a.strip()]
+        if len(forwarded) >= hops:
+            return forwarded[-hops]
+    return request.client.host if request.client else "unknown"
+
+
+def worst_case_cost(messages: list[dict]) -> Decimal:
+    """An upper estimate for one Claude call, booked before the call is made.
+    Assumes 2 characters per token (Dutch averages more) plus the system prompt,
+    and a reply of the full MAX_TOKENS."""
+    chars = sum(len(m["content"]) for m in messages)
+    return cost_usd(chars // 2 + SYSTEM_PROMPT_TOKENS, MAX_TOKENS)
+
+
 def prepare_messages(messages: list[Message]) -> list[dict]:
     """Keep the most recent turns, cap their length, and start with a customer message."""
     trimmed = [{"role": m.role, "content": m.content[:MAX_CHARS]} for m in messages][-MAX_MESSAGES:]
@@ -124,25 +157,61 @@ def prepare_messages(messages: list[Message]) -> list[dict]:
 
 
 @app.post("/api/chat")
-def chat(body: ChatRequest) -> JSONResponse:
+def chat(body: ChatRequest, request: Request) -> JSONResponse:
     # A plain (sync) def: FastAPI runs it in a thread pool, so a slow AI call
     # does not block other requests.
     messages = prepare_messages(body.berichten)
     if not messages:
         return JSONResponse(status_code=422, content={"fout": "Geen bericht van de klant"})
+
+    if (wait := rate_limiter.check(client_key(client_address(request)))) is not None:
+        log.warning("rate limited", extra={"retry_after_s": wait})
+        return JSONResponse(status_code=429, content={"fout": TOO_MANY}, headers={"Retry-After": str(wait)})
+
+    conversation = body.gesprek_id
+    live = settings.mode == "live"
+    reserved = worst_case_cost(messages) if live else Decimal(0)
+    spent = Decimal(0)
+
+    # Commit 3 replaces this refusal with a fallback questionnaire.
+    if live and (cap := budget.reserve(conversation, reserved)):
+        log.warning("budget exceeded", extra={"conversation": conversation, "cap": cap})
+        return JSONResponse(status_code=503, content={"fout": UNAVAILABLE})
+
+    def record_cost(amount: Decimal) -> None:
+        nonlocal spent
+        spent = amount
+
     try:
-        reply = mock_reply(messages) if settings.mode == "mock" else ai_reply(messages, catalog)
+        reply = ai_reply(messages, catalog, record_cost) if live else mock_reply(messages)
         reply["offerte"] = calculate_quote(reply.get("regels") or [], catalog)
     except Exception:
-        log.exception("chat turn failed", extra={"mode": settings.mode, "turns": len(messages)})
+        log.exception(
+            "chat turn failed", extra={"mode": settings.mode, "turns": len(messages), "conversation": conversation}
+        )
         return JSONResponse(status_code=500, content={"fout": UNAVAILABLE})
+    finally:
+        if live:
+            # Replace the reservation with what the call really cost (0 if Claude never answered).
+            total = budget.settle(conversation, reserved, spent)
+            log.info(
+                "cost",
+                extra={
+                    "conversation": conversation,
+                    "cost_usd": spent,
+                    "conversation_cost_usd": total.conversation,
+                    "day_cost_usd": total.today,
+                },
+            )
     log.info(
         "chat turn",
         extra={
             "mode": settings.mode,
+            "conversation": conversation,
             "turns": len(messages),
             "chat_status": reply.get("status"),
             "quote_lines": len(reply["offerte"]["regels"]),
+            "cost_usd": spent,
         },
     )
     return JSONResponse(reply)

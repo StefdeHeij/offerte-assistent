@@ -11,3 +11,13 @@ from offerte_assistent.catalog import load_catalog  # noqa: E402
 @pytest.fixture(scope="session")
 def catalog():
     return load_catalog()
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits(monkeypatch):
+    """Every test starts with empty rate-limit and budget counters."""
+    from offerte_assistent import main
+    from offerte_assistent.limits import Budget, RateLimiter
+
+    monkeypatch.setattr(main, "rate_limiter", RateLimiter(main.settings.rate_per_minute, main.settings.rate_per_day))
+    monkeypatch.setattr(main, "budget", Budget(main.settings.max_cost_per_conversation, main.settings.max_cost_per_day))

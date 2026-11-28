@@ -30,7 +30,10 @@ def test_info(client):
 
 
 def test_chat_returns_reply_with_priced_quote(client):
-    r = client.post("/api/chat", json={"berichten": [{"role": "user", "content": "Mijn kraan lekt"}]})
+    r = client.post(
+        "/api/chat",
+        json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": "Mijn kraan lekt"}]},
+    )
     assert r.status_code == 200
     data = r.json()
     assert data["antwoord"]
@@ -53,7 +56,9 @@ def test_invalid_request_gets_error_in_frontend_shape(client, body):
 
 
 def test_chat_without_customer_message_is_rejected(client):
-    r = client.post("/api/chat", json={"berichten": [{"role": "assistant", "content": "Goedendag"}]})
+    r = client.post(
+        "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "assistant", "content": "Goedendag"}]}
+    )
     assert r.status_code == 422
 
 
@@ -80,7 +85,9 @@ def test_malformed_ai_output_still_returns_json(client, monkeypatch, bad_regels)
 
     monkeypatch.setattr(main, "settings", Settings(mode="live"))
     monkeypatch.setattr(main, "ai_reply", odd_ai)
-    r = client.post("/api/chat", json={"berichten": [{"role": "user", "content": "hallo"}]})
+    r = client.post(
+        "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": "hallo"}]}
+    )
     assert r.status_code == 200
     assert r.json()["offerte"]["regels"] == []
 
@@ -91,7 +98,7 @@ def test_unexpected_crash_still_returns_json_error(monkeypatch):
 
     monkeypatch.setattr(main, "calculate_quote", crash)
     r = TestClient(main.app, raise_server_exceptions=False).post(
-        "/api/chat", json={"berichten": [{"role": "user", "content": "hallo"}]}
+        "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": "hallo"}]}
     )
     assert r.status_code == 500
     assert r.json() == {"fout": main.UNAVAILABLE}
@@ -103,7 +110,9 @@ def test_ai_failure_returns_friendly_error(client, monkeypatch):
 
     monkeypatch.setattr(main, "settings", Settings(mode="live"))
     monkeypatch.setattr(main, "ai_reply", broken)
-    r = client.post("/api/chat", json={"berichten": [{"role": "user", "content": "hallo"}]})
+    r = client.post(
+        "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": "hallo"}]}
+    )
     assert r.status_code == 500
     assert r.json() == {"fout": "De assistent is even niet bereikbaar."}
 
@@ -123,6 +132,8 @@ def test_ai_cannot_add_unknown_products_or_prices(client, monkeypatch):
 
     monkeypatch.setattr(main, "settings", Settings(mode="live"))
     monkeypatch.setattr(main, "ai_reply", fake_ai)
-    data = client.post("/api/chat", json={"berichten": [{"role": "user", "content": "hallo"}]}).json()
+    data = client.post(
+        "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": "hallo"}]}
+    ).json()
     assert [r["code"] for r in data["offerte"]["regels"]] == ["SIFON"]
     assert data["offerte"]["regels"][0]["prijs"] == 55.00

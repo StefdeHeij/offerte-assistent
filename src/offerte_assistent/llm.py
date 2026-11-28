@@ -7,8 +7,11 @@ with the customer, and the frontend reads these keys.
 import json
 import logging
 import time
+from collections.abc import Callable
+from decimal import Decimal
 
 from .catalog import Catalog
+from .limits import cost_usd
 from .schedule import free_slots
 
 MODEL = "claude-opus-5-5"
@@ -150,6 +153,7 @@ def _create(**kwargs):
             "claude call",
             extra={
                 "attempt": attempt,
+                "cost_usd": cost_usd(response.usage.input_tokens, response.usage.output_tokens),
                 "model": response.model,
                 "stop_reason": response.stop_reason,
                 "input_tokens": response.usage.input_tokens,
@@ -161,7 +165,8 @@ def _create(**kwargs):
     raise AssertionError("unreachable")
 
 
-def ai_reply(messages: list[dict], catalog: Catalog) -> dict:
+def ai_reply(messages: list[dict], catalog: Catalog, on_cost: Callable[[Decimal], None] | None = None) -> dict:
+    """One chat turn. `on_cost` receives what the call cost, also when the reply turns out unusable."""
     import anthropic  # imported lazily so mock mode never touches the SDK
 
     global _client
@@ -180,6 +185,8 @@ def ai_reply(messages: list[dict], catalog: Catalog) -> dict:
             "format": {"type": "json_schema", "schema": REPLY_SCHEMA},
         },
     )
+    if on_cost:
+        on_cost(cost_usd(response.usage.input_tokens, response.usage.output_tokens))
     if response.stop_reason == "refusal":
         return dict(REFUSAL_REPLY)
     if response.stop_reason == "max_tokens":

@@ -12,6 +12,7 @@ import logging
 import sys
 import time
 from contextvars import ContextVar
+from decimal import Decimal
 
 # Set per request by the middleware in main.py, so every log line of that request carries it.
 request_id: ContextVar[str] = ContextVar("request_id", default="")
@@ -20,6 +21,13 @@ request_id: ContextVar[str] = ContextVar("request_id", default="")
 # ("color_message" is uvicorn's coloured copy of the message: noise in JSON.)
 _SKIP = {"message", "asctime", "taskName", "color_message"}
 _STANDARD_ATTRS = set(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | _SKIP
+
+
+def _to_json(value):
+    # Amounts are Decimal in the app; as numbers, Cloud Logging can sum them in metrics.
+    if isinstance(value, Decimal):
+        return float(value)
+    return str(value)
 
 
 class JsonFormatter(logging.Formatter):
@@ -35,7 +43,7 @@ class JsonFormatter(logging.Formatter):
                 entry[key] = value
         if record.exc_info:
             entry["exception"] = self.formatException(record.exc_info)
-        return json.dumps(entry, ensure_ascii=False, default=str)
+        return json.dumps(entry, ensure_ascii=False, default=_to_json)
 
 
 def _install_request_id_factory() -> None:

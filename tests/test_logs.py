@@ -1,6 +1,7 @@
 import json
 import logging
 import sys
+from decimal import Decimal
 from types import SimpleNamespace
 
 import anthropic
@@ -49,7 +50,9 @@ def test_every_response_has_a_request_id():
 
 def test_requests_are_logged_without_customer_text(caplog):
     caplog.set_level(logging.INFO)
-    TestClient(main.app).post("/api/chat", json={"berichten": [{"role": "user", "content": SECRET}]})
+    TestClient(main.app).post(
+        "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": SECRET}]}
+    )
     lines = [as_json(r) for r in caplog.records]
     assert any(e.get("path") == "/api/chat" and e.get("status") == 200 for e in lines)
     assert any(e["message"] == "chat turn" for e in lines)
@@ -163,7 +166,9 @@ def test_api_failure_logs_no_customer_text(monkeypatch, caplog):
     caplog.set_level(logging.INFO)
     use_fake(monkeypatch, FakeMessages(errors=[api_error(400)]))
     monkeypatch.setattr(main, "settings", Settings(mode="live"))
-    r = TestClient(main.app).post("/api/chat", json={"berichten": [{"role": "user", "content": SECRET}]})
+    r = TestClient(main.app).post(
+        "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": SECRET}]}
+    )
     assert r.status_code == 500
     lines = [as_json(rec) for rec in caplog.records]
     failed = next(e for e in lines if e["message"] == "claude call failed")
@@ -180,7 +185,7 @@ def test_unhandled_error_keeps_request_id(monkeypatch, caplog):
 
     monkeypatch.setattr(main, "calculate_quote", crash)
     r = TestClient(main.app, raise_server_exceptions=False).post(
-        "/api/chat", json={"berichten": [{"role": "user", "content": "hallo"}]}
+        "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": "hallo"}]}
     )
     assert r.status_code == 500
     rid = r.headers["X-Request-ID"]
@@ -191,3 +196,9 @@ def test_unhandled_error_keeps_request_id(monkeypatch, caplog):
 def test_uvicorn_access_log_is_off():
     assert logging.getLogger("uvicorn.access").disabled
     assert logging.getLogger("anthropic").level == logging.WARNING
+
+
+def test_amounts_are_logged_as_numbers():
+    record = logging.getLogger("x").makeRecord("x", logging.INFO, __file__, 1, "cost", (), None)
+    record.cost_usd = Decimal("0.014")
+    assert as_json(record)["cost_usd"] == 0.014
