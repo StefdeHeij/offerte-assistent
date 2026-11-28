@@ -214,8 +214,11 @@ jobs:
         run: |
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
           docker tag offerte-assistent:ci "$IMAGE"
-          docker push "$IMAGE"
-          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")" >> "$GITHUB_OUTPUT"
+          # The registry reports the digest when the push finishes. (docker inspect's RepoDigests
+          # can also list a local docker.io name, which Cloud Run can't pull.)
+          digest=$(docker push "$IMAGE" | tee /dev/stderr | grep -oE 'digest: sha256:[0-9a-f]{64}' | cut -d' ' -f2)
+          [ -n "$digest" ] || { echo "No digest in the push output"; exit 1; }
+          echo "image=${IMAGE%:*}@${digest}" >> "$GITHUB_OUTPUT"
 
       # The new revision starts without traffic, reachable only through its own "candidate" URL.
       # Cloud Run first waits for its startup probe; if that fails, nothing changes for visitors.
