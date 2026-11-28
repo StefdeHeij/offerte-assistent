@@ -60,3 +60,60 @@ jobs:
         run: uv run pytest -v
         env:
           APP_MODE: mock # tests never call the paid API
+
+  docker:
+    name: Build, smoke-test and scan the image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Build only: nothing is pushed to a registry yet (that is step 6, deployment).
+      # "load" makes the image available to the next steps on this runner.
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: offerte-assistent:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          # The runtime stage runs "apt-get upgrade". Never take it from the cache,
+          # or new Debian security fixes would never reach the image.
+          no-cache-filters: runtime
+
+      # Start the real image and wait until Docker's healthcheck says it is healthy.
+      - name: Smoke test
+        run: |
+          docker run -d --name app -e APP_MODE=mock -p 8000:8000 offerte-assistent:ci
+          for _ in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' app)
+            [ "$status" = healthy ] && break
+            sleep 1
+          done
+          docker logs app
+          [ "$status" = healthy ] || { echo "Container did not become healthy: $status"; exit 1; }
+          curl --fail --silent --show-error http://localhost:8000/healthz
+          curl --fail --silent --show-error --output /dev/null http://localhost:8000/ # packaged static file is served
+          [ "$(docker exec app id -u)" != 0 ] || { echo "Container runs as root"; exit 1; }
+
+      # Fail the build on a known HIGH or CRITICAL vulnerability that already has a fix.
+      # Only vulnerabilities: the secret scanner flags example strings in the Anthropic SDK docs,
+      # and .dockerignore already keeps .env files out of the image.
+      - name: Scan image for vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: offerte-assistent:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          version: v0.76.2

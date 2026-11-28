@@ -6,6 +6,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7 # wait a week before adopting a new release (supply-chain safety)
     groups:
       actions:
         patterns: ["*"]
@@ -14,6 +16,27 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7 # wait a week before adopting a new release (supply-chain safety)
     groups:
       python:
         patterns: ["*"]
+
+  # Base images in the Dockerfile (pinned by digest).
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7 # wait a week before adopting a new release (supply-chain safety)
+    groups:
+      docker:
+        patterns: ["*"]
+    ignore:
+      # Python: only new digests of 3.12. A move to 3.13+ is a deliberate change
+      # (together with .python-version and the CI matrix).
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # uv: bumped by hand, together with uv_build in pyproject.toml and the uv version in CI.
+      - dependency-name: astral-sh/uv
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]

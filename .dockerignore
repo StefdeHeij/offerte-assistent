@@ -1,0 +1,32 @@
+# Only what the image needs goes into the build context.
+# Everything else stays out: smaller, faster builds and no secrets in the image.
+
+# Version control and CI
+.git
+.github
+
+# Local environments and caches
+.venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+dist
+build
+*.egg-info
+
+# Secrets and infrastructure
+.env
+.env.*
+*.tfvars
+.terraform
+*.tfstate
+*.tfstate.*
+terraform
+
+# Not needed to run the app
+tests
+Dockerfile
+.dockerignore
+.vscode
+.idea

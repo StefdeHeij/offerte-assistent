@@ -13,8 +13,8 @@ request. The installer sees a draft quote on a dashboard, checks it and sends it
 totals and VAT with exact decimal arithmetic. (The dashboard recalculates in the browser when
 the installer changes a quantity; moving that to the server is on the list.)
 
-> Status: work in progress. Docker, infrastructure as code, CI/CD, monitoring, AI evaluations,
-> cost tracking, fallbacks and rate limits are being added step by step.
+> Status: work in progress. Done: tests, CI and a Docker image. Infrastructure as code,
+> deployment, monitoring, AI evaluations, cost tracking, fallbacks and rate limits follow step by step.
 
 ## Run locally
 
@@ -35,6 +35,22 @@ Open http://localhost:8000.
 
 On Windows PowerShell, set the variable first: `$env:APP_MODE = "mock"`.
 
+## Run with Docker
+
+```bash
+docker build -t offerte-assistent .
+docker run --rm -p 8000:8000 -e APP_MODE=mock offerte-assistent
+```
+
+Open http://localhost:8000. For live mode, pass `-e APP_MODE=live -e ANTHROPIC_API_KEY`
+(the key is then read from your shell, so it never ends up in the command or the image).
+
+The [`Dockerfile`](Dockerfile) is a multi-stage build: uv installs the locked dependencies in a
+builder stage, and the final image contains only Python and the app's virtual environment. The
+app runs as an unprivileged user, Docker checks `/healthz`, and the port comes from `$PORT`
+(default 8000) so the same image runs on Cloud Run. Base images are pinned to a digest, and
+the final stage installs the latest Debian security fixes on every CI build.
+
 ## Tests
 
 ```bash
@@ -44,8 +60,12 @@ uv run ruff format --check .
 ```
 
 GitHub Actions runs the same checks on every push to `main` and every pull request, on Python 3.12 and 3.13
-([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Actions are pinned to commit SHAs,
-and Dependabot proposes updates for them and for the Python dependencies every week.
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). A second job builds the Docker image,
+starts it and waits for the healthcheck, checks that it does not run as root, and scans it with
+[Trivy](https://trivy.dev): a known HIGH or CRITICAL vulnerability with an available fix fails the build.
+
+Actions are pinned to commit SHAs. Dependabot proposes updates for them, for the Python
+dependencies and for the base images every week, after a seven-day cooldown.
 
 ## Language
 
