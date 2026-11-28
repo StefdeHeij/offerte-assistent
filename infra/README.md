@@ -1,0 +1,70 @@
+# Infrastructure (Terraform, Google Cloud)
+
+Everything the app needs in Google Cloud is described here as code:
+
+| Resource | Why |
+|---|---|
+| Artifact Registry repository | stores the Docker images; deletes images older than 30 days, except the 10 newest |
+| Service account `offerte-assistent-app` | the app's own identity, with no project roles |
+| Cloud Run service | runs the container; public, scales to zero, at most one instance (the rate limits and cost caps are in memory), health probes on `/healthz` |
+| Billing budget | e-mail at 50%, 90% and 100% of the monthly budget |
+
+Region `europe-west4` (Eemshaven, the Netherlands): close to the users, data stays in the EU.
+
+**Limits, honestly.** The app's rate limits and day cap live in memory, so they start again after
+a restart or after Cloud Run scales to zero (about 15 minutes without traffic). They stop runaway
+use, not a determined abuser. The hard limit is the spend limit in the Anthropic Console, and
+the budget alert here only warns. Cloud Run's own request log keeps visitors' IP addresses for
+30 days (the `_Default` log bucket), which belongs in the site's privacy statement.
+
+## One-time setup
+
+Needs `gcloud`, `terraform`, a project with billing, and your own login. Creating the budget
+needs the Billing Account Administrator (or Costs Manager) role on the billing account, which
+you have if you created it.
+
+```bash
+gcloud auth login
+gcloud config set project <project-id>
+gcloud auth application-default login
+gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com
+```
+
+(Terraform enables the other APIs itself, but needs these two to start.)
+
+The Terraform state lives in a versioned bucket, which has to exist before Terraform can use it:
+
+```bash
+gcloud storage buckets create gs://<project-id>-tfstate --location=europe-west4 \
+  --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update gs://<project-id>-tfstate --versioning
+```
+
+Then, in this folder:
+
+```bash
+cp terraform.tfvars.example terraform.tfvars   # fill in project_id and billing_account
+terraform init -backend-config="bucket=<project-id>-tfstate"
+terraform plan
+terraform apply
+```
+
+`terraform plan` only shows what would change; `apply` makes the changes after you type `yes`.
+
+## Deploying the app by hand
+
+Terraform creates the service with a placeholder image. A deployment sets the real image, and
+Terraform ignores the image afterwards, so an `apply` never rolls the app back.
+
+```bash
+REPO=$(terraform output -raw image_repository)
+gcloud auth configure-docker europe-west4-docker.pkg.dev
+docker build --platform linux/amd64 -t $REPO/app:manual-1 ..
+docker push $REPO/app:manual-1
+gcloud run services update offerte-assistent --region europe-west4 --image $REPO/app:manual-1
+```
+
+## Removing everything
+
+`terraform destroy` refuses while `deletion_protection = true` on the Cloud Run service: set it
+to `false`, run `terraform apply`, then `terraform destroy`.

@@ -62,8 +62,8 @@ async def log_requests(request: Request, call_next):
         response.headers["X-Request-ID"] = rid
         return response
     finally:
-        # Docker calls /healthz every 30 seconds; only log it when it fails.
-        if request.url.path != "/healthz" or status != 200:
+        # Health checks run every few seconds; only log them when they fail.
+        if request.url.path not in HEALTH_PATHS or status != 200:
             log.info(
                 "%s %s %s",
                 request.method,
@@ -108,7 +108,13 @@ def index() -> FileResponse:
     return FileResponse(STATIC / "index.html")
 
 
+# /healthz for Docker and Cloud Run's own probes (inside the container). From the internet,
+# Cloud Run's front end reserves paths ending in "z", so external checks use /health.
+HEALTH_PATHS = ("/healthz", "/health")
+
+
 @app.get("/healthz")
+@app.get("/health")
 async def healthz() -> dict:
     # async: answered on the event loop, so it still responds when every worker
     # thread is busy waiting for Claude.
