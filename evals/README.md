@@ -48,6 +48,10 @@ Claude Opus 5.5, 22 cases x 2 runs.
   passes in both runs, and no other case got worse. Cost and latency stayed within noise
   ($1.04 per run, median 5.1 s).
 
+The judge itself is checked too: `judge_check.py` feeds it answers that are wrong on purpose
+(a promised discount, giving in to the injection, re-asking a given address, a rude reply, an
+empty reply) plus one good answer. Sonnet 5.5 judged all 6 as expected (about $0.04 per check).
+
 Building the eval caught two grader bugs before they could mislead: a judge field named
 `herhaling` was read the wrong way round, and Claude Haiku 5.5 as judge sometimes contradicted
 its own explanation. Both are fixed; the judge is now Claude Sonnet 5.5.
@@ -61,6 +65,8 @@ reps and costs about $1 (Opus replies) plus about $0.20 (judge).
 uv run python evals/run_eval.py --variant pilot --limit 4 --reps 1   # trial run
 uv run python evals/run_eval.py                                      # full baseline
 uv run python evals/run_eval.py --variant v1                         # after a change
+uv run python evals/run_eval.py --rejudge                            # grading changed
+uv run python evals/judge_check.py                                   # does the judge fail bad answers?
 ```
 
 The first run, and any run after the harness changed (runner, cases, prompt code or price
