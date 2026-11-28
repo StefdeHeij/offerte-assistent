@@ -103,9 +103,9 @@ resource "google_cloud_run_v2_service" "app" {
       min_instance_count = 0 # scale to zero: no cost when nobody uses it
       # One instance on purpose: rate limits, cost caps and the circuit breaker are kept in
       # memory, so a second instance would have its own counters and double the limits.
-      # Those counters also start at zero after a restart or scale-to-zero (about 15 minutes
-      # without traffic), so the app's day cap is not a hard limit. The hard limit is the
-      # spend limit set in the Anthropic Console.
+      # Those counters also start at zero after a restart or scale-to-zero (Cloud Run keeps an
+      # idle instance at most about 15 minutes, possibly less), so the app's day cap is not a hard
+      # limit. The hard limit is the spend limit set in the Anthropic Console.
       max_instance_count = 1
     }
 

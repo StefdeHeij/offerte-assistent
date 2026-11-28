@@ -15,7 +15,7 @@ the installer changes a quantity; moving that to the server is on the list.)
 
 > Status: all seven steps are done: tests, CI, a Docker image, resilience (structured logs, rate
 > limits, cost caps, a fallback without AI), AI evaluations, infrastructure as code with automatic
-> keyless deployment to Cloud Run, and monitoring. The write-up (in Dutch):
+> keyless deployment to Cloud Run, and monitoring. The write-up:
 > [docs/case-study.md](docs/case-study.md).
 
 ## Run locally

@@ -15,7 +15,8 @@ Region `europe-west4` (Eemshaven, the Netherlands): close to the users, and the 
 stay in the EU. The chat text itself goes to Anthropic's API (US) for the AI replies.
 
 **Limits, honestly.** The app's rate limits and day cap live in memory, so they start again after
-a restart or after Cloud Run scales to zero (about 15 minutes without traffic). They stop runaway
+a restart or after Cloud Run scales to zero (an idle instance is kept at most about 15 minutes,
+possibly less; the uptime check every 5 minutes mostly keeps it warm). They stop runaway
 use, not a determined abuser. The hard limit is the spend limit in the Anthropic Console, and
 the budget alert here only warns. Cloud Run's own request log keeps visitors' IP addresses for
 30 days (the `_Default` log bucket), which belongs in the site's privacy statement.
