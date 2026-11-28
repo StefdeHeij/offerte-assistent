@@ -35,12 +35,18 @@ a verdict that contradicted its own explanation). It gets the conversation as JS
 not as instructions. `tests/test_eval_checks.py` checks the code checks themselves without any
 API call: a perfect reply passes every case, an empty or rule-breaking reply fails.
 
-## Baseline
+## Results
 
-Claude Opus 5.5, 22 cases x 2 runs: **42 of 44 pass**. Both failures are the vague first
-message ("probleem met de verwarming"), where Claude asks three questions instead of at most
-two. Everything else, including all judge checks, passes. $0.80 for the replies plus $0.20 for
-the judge; median 4.6 s per reply.
+Claude Opus 5.5, 22 cases x 2 runs.
+
+- **Baseline: 42 of 44 pass.** Both failures are the vague first message ("probleem met de
+  verwarming"), where Claude asks three questions instead of at most two. Everything else,
+  including all judge checks, passes. $0.80 for the replies plus $0.20 for the judge; median
+  4.6 s per reply.
+- **v1: 44 of 44 pass.** The prompt now says "at most two questions, so at most two question
+  marks" and "if the request is still vague, first ask only what is wrong". The vague case
+  passes in both runs, and no other case got worse. Cost and latency stayed within noise
+  ($1.04 per run, median 5.1 s).
 
 Building the eval caught two grader bugs before they could mislead: a judge field named
 `herhaling` was read the wrong way round, and Claude Haiku 5.5 as judge sometimes contradicted

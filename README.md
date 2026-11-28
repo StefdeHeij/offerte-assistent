@@ -105,19 +105,21 @@ app's real Claude call, and each reply is graded by code checks (status, quote l
 quantities, request fields, no amounts, formal "u", at most two questions, visit moments) and
 by a Claude Sonnet 5.5 judge (tone, no repeated questions, the case's specific point).
 
-Baseline (Claude Opus 5.5, 22 cases x 2 runs, November 2026):
+Results (Claude Opus 5.5, 22 cases x 2 runs, November 2026):
 
-| | |
-|---|---|
-| All checks pass | **42 / 44 (95%)** |
-| Status, quote lines, request fields, visit moments | 100% |
-| House rules | 42 / 44: twice three questions for a vague first message |
-| Judge: tone, no repeated questions, case-specific point | 100% |
-| Cost | $0.018 per reply, $1.00 per full run including the judge |
-| Latency | median 4.6 s, max 9.6 s per reply |
+| | baseline | v1 |
+|---|---|---|
+| All checks pass | 42 / 44 (95%) | **44 / 44 (100%)** |
+| Status, quote lines, request fields, visit moments | 100% | 100% |
+| House rules | 42 / 44 | 44 / 44 |
+| Judge: tone, no repeated questions, case-specific point | 100% | 100% |
+| Cost per full run (replies + judge) | $1.00 | $1.04 |
+| Median latency per reply | 4.6 s | 5.1 s |
 
-The two failures are real: for a vague "problem with the heating" Claude asks three questions
-where the prompt allows two. That is the next thing to improve, measured with this eval.
+The baseline's two failures were real: for a vague "problem with the heating" Claude asked
+three questions where the prompt allows two. v1 makes the rule measurable ("at most two
+question marks; for a vague request, first ask only what is wrong"). Both runs of that case now
+pass, and no other case got worse.
 
 ## Tests
 
