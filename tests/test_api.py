@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from offerte_assistent import main
+from offerte_assistent import fallback, main
 from offerte_assistent.config import Settings
 
 
@@ -104,17 +104,20 @@ def test_unexpected_crash_still_returns_json_error(monkeypatch):
     assert r.json() == {"fout": main.UNAVAILABLE}
 
 
-def test_ai_failure_returns_friendly_error(client, monkeypatch):
+def test_unusable_ai_reply_falls_back_to_questionnaire(client, monkeypatch):
     def broken(*_):
-        raise RuntimeError("API down")
+        raise RuntimeError("Reply was cut off")
 
     monkeypatch.setattr(main, "settings", Settings(mode="live"))
     monkeypatch.setattr(main, "ai_reply", broken)
     r = client.post(
         "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": "hallo"}]}
     )
-    assert r.status_code == 500
-    assert r.json() == {"fout": "De assistent is even niet bereikbaar."}
+    assert r.status_code == 200
+    data = r.json()
+    assert data["antwoord"].startswith(fallback.INTRO)
+    assert data["antwoord"].endswith(fallback.QUESTIONS[0][1])  # "hallo" says nothing about the job
+    assert data["offerte"]["regels"] == []
 
 
 def test_ai_cannot_add_unknown_products_or_prices(client, monkeypatch):

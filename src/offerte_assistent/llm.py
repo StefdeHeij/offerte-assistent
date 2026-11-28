@@ -171,7 +171,10 @@ def ai_reply(messages: list[dict], catalog: Catalog, on_cost: Callable[[Decimal]
 
     global _client
     if _client is None:
-        _client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=0)
+        try:
+            _client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=0)
+        except anthropic.AnthropicError as exc:  # e.g. no API key: Claude can't be used at all
+            raise ClaudeUnavailable(type(exc).__name__) from None
 
     response = _create(
         model=MODEL,

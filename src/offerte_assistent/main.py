@@ -18,8 +18,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .catalog import load_catalog
 from .config import load_settings
+from .fallback import CircuitBreaker, fallback_reply, in_fallback
 from .limits import Budget, RateLimiter, client_key, cost_usd
-from .llm import MAX_TOKENS, ai_reply
+from .llm import MAX_TOKENS, ClaudeUnavailable, ai_reply
 from .logs import request_id, setup_logging
 from .mock import mock_reply
 from .pricing import calculate_quote
@@ -38,6 +39,7 @@ settings = load_settings()
 catalog = load_catalog()
 rate_limiter = RateLimiter(settings.rate_per_minute, settings.rate_per_day)
 budget = Budget(settings.max_cost_per_conversation, settings.max_cost_per_day)
+breaker = CircuitBreaker(threshold=3, cooldown=60.0)
 app = FastAPI(title="Offerte-assistent", docs_url=None, redoc_url=None)
 
 
@@ -169,29 +171,68 @@ def chat(body: ChatRequest, request: Request) -> JSONResponse:
         return JSONResponse(status_code=429, content={"fout": TOO_MANY}, headers={"Retry-After": str(wait)})
 
     conversation = body.gesprek_id
-    live = settings.mode == "live"
-    reserved = worst_case_cost(messages) if live else Decimal(0)
-    spent = Decimal(0)
-
-    # Commit 3 replaces this refusal with a fallback questionnaire.
-    if live and (cap := budget.reserve(conversation, reserved)):
-        log.warning("budget exceeded", extra={"conversation": conversation, "cap": cap})
-        return JSONResponse(status_code=503, content={"fout": UNAVAILABLE})
-
-    def record_cost(amount: Decimal) -> None:
-        nonlocal spent
-        spent = amount
-
     try:
-        reply = ai_reply(messages, catalog, record_cost) if live else mock_reply(messages)
+        reply = live_reply(messages, conversation) if settings.mode == "live" else mock_reply(messages)
         reply["offerte"] = calculate_quote(reply.get("regels") or [], catalog)
     except Exception:
         log.exception(
             "chat turn failed", extra={"mode": settings.mode, "turns": len(messages), "conversation": conversation}
         )
         return JSONResponse(status_code=500, content={"fout": UNAVAILABLE})
-    finally:
-        if live:
+    log.info(
+        "chat turn",
+        extra={
+            "mode": settings.mode,
+            "conversation": conversation,
+            "turns": len(messages),
+            "chat_status": reply.get("status"),
+            "quote_lines": len(reply["offerte"]["regels"]),
+        },
+    )
+    return JSONResponse(reply)
+
+
+def live_reply(messages: list[dict], conversation: str) -> dict:
+    """Claude when possible; otherwise the fixed questionnaire, so no request gets lost."""
+    reason = None
+    if in_fallback(messages):
+        reason = "questionnaire started"  # finish it, even if Claude is back
+    elif cap := budget.reserve(conversation, reserved := worst_case_cost(messages)):
+        reason = f"{cap} budget reached"
+    elif not breaker.allow():
+        budget.settle(conversation, reserved, Decimal(0))
+        reason = "circuit open"
+    else:
+        spent = Decimal(0)
+        reported = False  # every allowed call must report to the breaker, or a trial stays open
+
+        def record_cost(amount: Decimal) -> None:
+            nonlocal spent
+            spent = amount
+
+        def api_works() -> None:
+            nonlocal reported
+            reported = True
+            if breaker.success():
+                log.info("circuit closed")
+
+        try:
+            reply = ai_reply(messages, catalog, record_cost)
+            api_works()
+            return reply
+        except ClaudeUnavailable as exc:
+            reported = True
+            if breaker.failure():
+                log.error("circuit opened", extra={"cooldown_s": breaker.cooldown})
+            reason = f"claude unavailable: {exc}"
+        except Exception as exc:
+            # Claude answered, but the reply was unusable (cut off, invalid JSON). The API itself works.
+            api_works()
+            log.exception("unusable reply", extra={"conversation": conversation})
+            reason = f"unusable reply: {type(exc).__name__}"
+        finally:
+            if not reported:  # interrupted by something that isn't an Exception
+                breaker.failure()
             # Replace the reservation with what the call really cost (0 if Claude never answered).
             total = budget.settle(conversation, reserved, spent)
             log.info(
@@ -203,15 +244,7 @@ def chat(body: ChatRequest, request: Request) -> JSONResponse:
                     "day_cost_usd": total.today,
                 },
             )
-    log.info(
-        "chat turn",
-        extra={
-            "mode": settings.mode,
-            "conversation": conversation,
-            "turns": len(messages),
-            "chat_status": reply.get("status"),
-            "quote_lines": len(reply["offerte"]["regels"]),
-            "cost_usd": spent,
-        },
-    )
-    return JSONResponse(reply)
+    # A questionnaire that continues is routine; a new switch to it is worth a warning.
+    level = logging.INFO if reason == "questionnaire started" else logging.WARNING
+    log.log(level, "fallback questionnaire", extra={"conversation": conversation, "reason": reason})
+    return fallback_reply(messages)

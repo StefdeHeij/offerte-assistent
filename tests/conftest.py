@@ -15,9 +15,13 @@ def catalog():
 
 @pytest.fixture(autouse=True)
 def fresh_limits(monkeypatch):
-    """Every test starts with empty rate-limit and budget counters."""
+    """Every test starts with empty rate-limit and budget counters and a closed circuit."""
     from offerte_assistent import main
     from offerte_assistent.limits import Budget, RateLimiter
 
     monkeypatch.setattr(main, "rate_limiter", RateLimiter(main.settings.rate_per_minute, main.settings.rate_per_day))
     monkeypatch.setattr(main, "budget", Budget(main.settings.max_cost_per_conversation, main.settings.max_cost_per_day))
+
+    from offerte_assistent.fallback import CircuitBreaker
+
+    monkeypatch.setattr(main, "breaker", CircuitBreaker())

@@ -169,8 +169,9 @@ def test_api_failure_logs_no_customer_text(monkeypatch, caplog):
     r = TestClient(main.app).post(
         "/api/chat", json={"gesprek_id": "test-gesprek-1", "berichten": [{"role": "user", "content": SECRET}]}
     )
-    assert r.status_code == 500
+    assert r.status_code == 200  # answered by the questionnaire
     lines = [as_json(rec) for rec in caplog.records]
+    assert any(e["message"] == "fallback questionnaire" for e in lines)
     failed = next(e for e in lines if e["message"] == "claude call failed")
     assert failed["status_code"] == 400
     assert failed["api_request_id"] == "req_123"

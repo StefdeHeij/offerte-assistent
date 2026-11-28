@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from offerte_assistent import limits, llm, main
+from offerte_assistent import fallback, limits, llm, main
 from offerte_assistent.config import Settings, load_settings
 from offerte_assistent.limits import Budget, RateLimiter, client_key, cost_usd
 
@@ -214,12 +214,12 @@ def test_cost_is_tracked_and_cap_stops_the_conversation(monkeypatch):
     assert client.post("/api/chat", json=CHAT).status_code == 200
     assert main.budget.conversations["test-gesprek-1"] == Decimal("0.03")  # the real cost, not the estimate
     for _ in range(10):
-        if client.post("/api/chat", json=CHAT).status_code == 503:
+        if client.post("/api/chat", json=CHAT).json()["antwoord"].startswith(fallback.INTRO):
             break
     assert main.budget.conversations["test-gesprek-1"] <= estimate * 2
-    assert client.post("/api/chat", json=CHAT).status_code == 503
+    assert client.post("/api/chat", json=CHAT).json()["antwoord"].startswith(fallback.INTRO)
     other = CHAT | {"gesprek_id": "test-gesprek-2"}
-    assert client.post("/api/chat", json=other).status_code == 200
+    assert client.post("/api/chat", json=other).json()["antwoord"] == "ok"  # other conversations still get Claude
 
 
 def test_failed_call_releases_its_reservation(monkeypatch):
@@ -228,7 +228,7 @@ def test_failed_call_releases_its_reservation(monkeypatch):
 
     monkeypatch.setattr(main, "settings", Settings(mode="live"))
     monkeypatch.setattr(main, "ai_reply", broken)
-    assert TestClient(main.app).post("/api/chat", json=CHAT).status_code == 500
+    assert TestClient(main.app).post("/api/chat", json=CHAT).status_code == 200  # the questionnaire answers
     assert main.budget.spent_today == Decimal(0)
 
 

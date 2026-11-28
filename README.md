@@ -13,8 +13,9 @@ request. The installer sees a draft quote on a dashboard, checks it and sends it
 totals and VAT with exact decimal arithmetic. (The dashboard recalculates in the browser when
 the installer changes a quantity; moving that to the server is on the list.)
 
-> Status: work in progress. Done: tests, CI and a Docker image. Infrastructure as code,
-> deployment, monitoring, AI evaluations, cost tracking, fallbacks and rate limits follow step by step.
+> Status: work in progress. Done: tests, CI, a Docker image, structured logs, rate limits,
+> cost caps and a fallback without AI. Infrastructure as code, deployment, monitoring and AI
+> evaluations follow step by step.
 
 ## Run locally
 
@@ -64,7 +65,6 @@ the final stage installs the latest Debian security fixes on every CI build.
 - **Timeouts and retries.** Each Claude call times out after 45 seconds and is retried once on
   a temporary error (connection, rate limit, server error), so a turn never waits more than
   about 91 seconds. Replies are capped at 2,000 tokens.
-
 - **Rate limits.** Each client (IP address) can send 10 chat messages per minute and 100 per
   day; above that the API answers `429` with a `Retry-After` header. IPv6 clients are limited per
   /64 network, because one customer usually has a whole range of addresses. On Cloud Run the
@@ -72,13 +72,22 @@ the final stage installs the latest Debian security fixes on every CI build.
   (`TRUSTED_PROXY_HOPS` defaults to 1 there; behind an extra load balancer set it to 2). Entries
   a client adds itself are ignored.
 - **Cost per conversation.** Every Claude call's cost is calculated from its token counts and
-  logged per conversation (the page sends a random `gesprek_id`). A conversation stops at
-  $0.50 and the whole app at $5 per day (UTC). Before each call a worst-case estimate is
+  logged per conversation (the page sends a random `gesprek_id`). A conversation switches to the
+  fallback questionnaire at $0.50, and the whole app at $5 per day (UTC). Before each call a worst-case estimate is
   booked against both caps, so parallel requests can't overshoot them; afterwards the real
   cost replaces it. The day cap protects the bill; the conversation cap stops runaway
   conversations (a client can always start a new one). Expected cost: about $0.10–0.15 per
   conversation, not yet measured. The counters are in memory, so they reset when the app
   restarts: the hard backstop is the spend limit in the Anthropic Console.
+- **Fallback without AI.** When Claude can't be used (the API is down, a cost cap is reached,
+  or the reply is unusable), the chat continues with a fixed questionnaire: what is wrong,
+  name, address, phone or e-mail. The installer still gets the request on the dashboard, only
+  without a draft quote. What the customer already told Claude becomes the job description,
+  and a started questionnaire is always finished, even if Claude is back.
+- **Circuit breaker.** After 3 failed turns in a row, the app stops calling Claude for
+  60 seconds and goes straight to the questionnaire, so customers don't each wait for a
+  timeout. Then one trial call decides whether Claude is back. (A failed turn already includes
+  one retry.) Like the other counters, the breaker lives in memory, per instance.
 
 All limits can be changed with environment variables: `RATE_LIMIT_PER_MINUTE`,
 `RATE_LIMIT_PER_DAY`, `MAX_COST_PER_CONVERSATION_USD`, `MAX_COST_PER_DAY_USD`, `TRUSTED_PROXY_HOPS`.
