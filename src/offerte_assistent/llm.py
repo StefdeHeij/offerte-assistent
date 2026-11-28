@@ -167,8 +167,14 @@ def _create(**kwargs):
     raise AssertionError("unreachable")
 
 
-def ai_reply(messages: list[dict], catalog: Catalog, on_cost: Callable[[Decimal], None] | None = None) -> dict:
-    """One chat turn. `on_cost` receives what the call cost, also when the reply turns out unusable."""
+def ai_reply(
+    messages: list[dict],
+    catalog: Catalog,
+    on_cost: Callable[[Decimal], None] | None = None,
+    on_response: Callable[[object], None] | None = None,
+) -> dict:
+    """One chat turn. `on_cost` receives what the call cost, also when the reply turns out unusable.
+    `on_response` receives the raw API response (model, usage, stop_reason); the evals use it."""
     import anthropic  # imported lazily so mock mode never touches the SDK
 
     global _client
@@ -195,6 +201,8 @@ def ai_reply(messages: list[dict], catalog: Catalog, on_cost: Callable[[Decimal]
     )
     if on_cost:
         on_cost(cost_usd(response.usage.input_tokens, response.usage.output_tokens))
+    if on_response:
+        on_response(response)
     if response.stop_reason == "refusal":
         return dict(REFUSAL_REPLY)
     if response.stop_reason == "max_tokens":

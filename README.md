@@ -14,8 +14,8 @@ totals and VAT with exact decimal arithmetic. (The dashboard recalculates in the
 the installer changes a quantity; moving that to the server is on the list.)
 
 > Status: work in progress. Done: tests, CI, a Docker image, structured logs, rate limits,
-> cost caps and a fallback without AI. Infrastructure as code, deployment, monitoring and AI
-> evaluations follow step by step.
+> cost caps, a fallback without AI and AI evaluations. Infrastructure as code, deployment and
+> monitoring follow step by step.
 
 ## Run locally
 
@@ -80,8 +80,8 @@ the final stage installs the latest Debian security fixes on every CI build.
   fallback questionnaire at $0.50, and the whole app at $5 per day (UTC). Before each call a worst-case estimate is
   booked against both caps, so parallel requests can't overshoot them; afterwards the real
   cost replaces it. The day cap protects the bill; the conversation cap stops runaway
-  conversations (a client can always start a new one). Expected cost: about $0.10–0.15 per
-  conversation, not yet measured. The counters are in memory, so they reset when the app
+  conversations (a client can always start a new one). Measured: a complete 7-message
+  conversation cost $0.15, about $0.02 per message. The counters are in memory, so they reset when the app
   restarts: the hard backstop is the spend limit in the Anthropic Console.
 - **Fallback without AI.** When Claude can't be used (the API is down, a cost cap is reached,
   or the reply is unusable), the chat continues with a fixed questionnaire: what is wrong,
@@ -96,7 +96,28 @@ the final stage installs the latest Debian security fixes on every CI build.
 All limits can be changed with environment variables: `RATE_LIMIT_PER_MINUTE`,
 `RATE_LIMIT_PER_DAY`, `MAX_COST_PER_CONVERSATION_USD`, `MAX_COST_PER_DAY_USD`, `TRUSTED_PROXY_HOPS`.
 
-The live path is tested with a fake Claude client. It has not run against the real API yet.
+## AI evaluations
+
+The unit tests check the code; [`evals/`](evals/README.md) checks the AI. 22 hand-written
+conversations (first message, mid-conversation, complete and almost-complete requests,
+discount and price questions, a prompt-injection attempt, off-topic requests) go through the
+app's real Claude call, and each reply is graded by code checks (status, quote lines and
+quantities, request fields, no amounts, formal "u", at most two questions, visit moments) and
+by a Claude Sonnet 5.5 judge (tone, no repeated questions, the case's specific point).
+
+Baseline (Claude Opus 5.5, 22 cases x 2 runs, November 2026):
+
+| | |
+|---|---|
+| All checks pass | **42 / 44 (95%)** |
+| Status, quote lines, request fields, visit moments | 100% |
+| House rules | 42 / 44: twice three questions for a vague first message |
+| Judge: tone, no repeated questions, case-specific point | 100% |
+| Cost | $0.018 per reply, $1.00 per full run including the judge |
+| Latency | median 4.6 s, max 9.6 s per reply |
+
+The two failures are real: for a vague "problem with the heating" Claude asks three questions
+where the prompt allows two. That is the next thing to improve, measured with this eval.
 
 ## Tests
 
