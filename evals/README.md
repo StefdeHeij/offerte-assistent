@@ -45,7 +45,7 @@ Claude Opus 5.5, 2 runs per case. Baseline and v1 on the first 22 cases, v1-set3
 - **Baseline: 42 of 44 pass.** Both failures are the vague first message ("probleem met de
   verwarming"), where Claude asks three questions instead of at most two. Everything else,
   including all judge checks, passes. $0.80 for the replies plus $0.20 for the judge; median
-  4.6 s per reply.
+  4.5 s per reply.
 - **v1: 44 of 44 pass.** The prompt now says "at most two questions, so at most two question
   marks" and "if the request is still vague, first ask only what is wrong". The vague case
   passes in both runs, and no other case got worse. Cost and latency stayed within noise
