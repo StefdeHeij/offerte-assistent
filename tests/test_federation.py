@@ -126,6 +126,43 @@ def test_client_without_federation_gets_no_explicit_credentials(env, catalog, mo
     assert "credentials" not in created
 
 
+def test_parallel_first_requests_share_one_client(env, catalog, monkeypatch):
+    """Each client refreshes the sign-in on its own, and a rotating `ant` refresh token works only
+    once: parallel first requests must not each build a client (in the evals, 4 of 8 failed)."""
+    import threading
+    import time
+
+    created = []
+
+    def slow_anthropic(**_):
+        created.append(1)
+        time.sleep(0.05)  # wide enough for the other threads to arrive while this one builds
+        return SimpleNamespace(api_key="k", auth_token=None, credentials=None)
+
+    def stop(**_):
+        raise Stop
+
+    monkeypatch.setattr(llm, "_client", None)
+    monkeypatch.setattr(anthropic, "Anthropic", slow_anthropic)
+    monkeypatch.setattr(llm, "_create", stop)
+
+    outcomes = []
+
+    def turn():
+        try:
+            llm.ai_reply([{"role": "user", "content": "hallo"}], catalog)
+        except BaseException as exc:  # noqa: BLE001  (an error in a thread doesn't fail the test by itself)
+            outcomes.append(type(exc))
+
+    threads = [threading.Thread(target=turn) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert outcomes == [Stop] * 4  # every turn got as far as the API call
+    assert len(created) == 1
+
+
 def test_refused_token_makes_the_next_request_sign_in_again(catalog, monkeypatch):
     import httpx
 
@@ -139,6 +176,25 @@ def test_refused_token_makes_the_next_request_sign_in_again(catalog, monkeypatch
     with pytest.raises(llm.ClaudeUnavailable):
         llm.ai_reply([{"role": "user", "content": "hallo"}], catalog)
     assert llm._client is None  # rebuilt, with a fresh token cache, on the next turn
+
+
+def test_a_refused_token_does_not_throw_away_a_newer_client(catalog, monkeypatch):
+    """Another request may already have built a new client; a late failure of the old one
+    must not reset that new one."""
+    import httpx
+
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    refused = anthropic.AuthenticationError("bad token", response=httpx.Response(401, request=request), body=None)
+    newer = SimpleNamespace(name="newer")
+
+    def create(**_):
+        llm._client = newer  # meanwhile, another request rebuilt the client
+        raise refused
+
+    monkeypatch.setattr(llm, "_client", SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create))))
+    with pytest.raises(llm.ClaudeUnavailable):
+        llm.ai_reply([{"role": "user", "content": "hallo"}], catalog)
+    assert llm._client is newer
 
 
 def test_live_mode_accepts_federation_on_cloud_run(env):
