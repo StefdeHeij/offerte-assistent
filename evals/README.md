@@ -126,13 +126,18 @@ traded for a short-lived Anthropic access token. This is how it is set up:
    with this CEL condition (exact claim matches can't express "one of two events"):
 
    ```
-   claims.sub.startsWith("repo:StefdeHeij/offerte-assistent:") && claims.repository_id == "1474963761"
+   claims.sub.startsWith("repo:StefdeHeij@41293195/offerte-assistent@1474963761:")
+   && claims.repository_id == "1474963761"
    && claims.repository_owner_id == "41293195" && claims.workflow == "AI evals"
    && (claims.event_name == "pull_request" || claims.event_name == "workflow_dispatch")
    ```
 
-   The numeric IDs keep matching if the repository or account is renamed. Token lifetime 10 minutes,
-   scope `workspace:developer`.
+   The subject pattern is `repo:StefdeHeij@41293195/offerte-assistent@1474963761:*`: GitHub's
+   subject contains the numeric account and repository IDs (`owner@id/repo@id`), so the classic
+   `repo:owner/repo:` prefix does not match (the first CI run failed on exactly that; the Console's
+   authentication events give the reason, here `match_subject_prefix`). The numeric IDs also keep a
+   renamed or re-created repository from matching. Token lifetime 10 minutes, scope
+   `workspace:developer`.
 3. Its own service account `github-evals` (role Developer), and only the workspace `ci-evals`,
    which has its own monthly spend limit ($3) below the organization's. The live demo uses another
    service account in another workspace, so CI can't spend the demo's budget or the other way round.
