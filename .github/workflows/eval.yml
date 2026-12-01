@@ -1,0 +1,134 @@
+# AI evals: does Claude still give good answers? Calls the real Claude API, so it costs money
+# and runs only when it matters:
+#
+#   * pull request that changes the prompt, the price list, the cases or the eval code:
+#     smoke test, 8 fixed cases x 2, code checks only (about $0.30)
+#   * by hand (Actions tab -> AI evals -> Run workflow): full run, all cases x 2 with the
+#     Claude judge (about $1.40), or the smoke test
+#
+# No schedule: this is a demo without customers, so there are no running costs. For a client
+# a weekly or monthly full run would catch drift in the model or the API between changes:
+#   schedule:
+#     - cron: "0 6 1 * *" # 1st of the month, 06:00 UTC
+#
+# Either fails when fewer than 90% of the planned runs pass. It is separate from ci.yml on
+# purpose: a deploy never waits for, or pays for, an eval.
+#
+# Sign-in is keyless: GitHub's identity token for this job is traded for a short-lived Anthropic
+# token (Anthropic workload identity federation). Setup: evals/README.md, "Evals in CI".
+name: AI evals
+
+on:
+  pull_request:
+    paths:
+      - src/offerte_assistent/llm.py
+      - src/offerte_assistent/catalog.py
+      - src/offerte_assistent/pricing.py
+      - src/offerte_assistent/schedule.py
+      - src/offerte_assistent/data/prijslijst.json
+      - src/offerte_assistent/limits.py
+      - src/offerte_assistent/federation.py
+      - evals/cases.json
+      - evals/run_eval.py
+      - evals/eval_history.py
+      - evals/report.py
+      - .github/workflows/eval.yml
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "smoke (8 cases, about $0.30) or full (all cases with the judge, about $1.40)"
+        type: choice
+        options: [full, smoke]
+        default: full
+
+permissions:
+  contents: read
+
+# One eval per branch at a time; a newer push to a pull request cancels the running one.
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  eval:
+    name: AI evals (${{ github.event_name == 'pull_request' && 'smoke' || inputs.suite || 'full' }})
+    # A pull request from a fork, or from Dependabot, gets no identity token: it can't sign in (or
+    # spend). After a Dependabot update of the SDK, start the smoke test by hand.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # lets the job ask GitHub for a signed token that Anthropic can check
+    env:
+      UV_LOCKED: "1"
+      SUITE: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.suite || 'full' }}
+      # Not secret: these only say which federation rule to use. Set them as repository variables.
+      ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+      ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+      ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+      ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+      # The commit the history records: on a pull request the PR's own commit, not GitHub's
+      # temporary merge commit.
+      EVAL_GIT_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.4" # keep in step with ci.yml
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Check the federation settings
+        run: |
+          missing=""
+          for name in ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Set the repository variables$missing (evals/README.md, 'Evals in CI')."
+            exit 1
+          fi
+
+      # Sign-in: run_eval.py asks GitHub for a fresh identity token whenever it signs in to
+      # Anthropic (ACTIONS_ID_TOKEN_REQUEST_URL is there because of id-token: write) and trades it
+      # for a short-lived Anthropic token. A fresh one each time, because the Anthropic issuer
+      # accepts each GitHub token only once (replay protection).
+      # --approve-harness: in CI the harness was reviewed in the pull request itself.
+      # The run writes its result to the job summary and fails the job below the gate.
+      - name: Run the evals
+        run: |
+          if [ "$SUITE" = smoke ]; then
+            uv run python evals/run_eval.py --variant ci-smoke --suite smoke --reps 2 --no-judge \
+              --approve-harness --min-pass 0.9
+          else
+            uv run python evals/run_eval.py --variant ci-full --reps 2 --approve-harness --min-pass 0.9
+          fi
+
+      # The history file in this checkout now has this run as its last line; report.html shows it
+      # next to every earlier run. Nothing is committed: the artifact is the record of a CI run.
+      - name: Upload results and report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-${{ env.SUITE }}-${{ github.run_number }}
+          path: |
+            evals/runs/
+            evals/history/
+          retention-days: 90
+          if-no-files-found: ignore

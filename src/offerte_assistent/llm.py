@@ -6,6 +6,7 @@ with the customer, and the frontend reads these keys.
 
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable
 from decimal import Decimal
@@ -111,6 +112,7 @@ Vrije momenten in de agenda:
 
 
 _client = None
+_client_lock = threading.Lock()
 
 
 class ClaudeUnavailable(Exception):
@@ -129,7 +131,7 @@ def _is_retryable(exc: Exception) -> bool:
     return isinstance(exc, anthropic.APIStatusError) and (exc.status_code in (408, 409, 429) or exc.status_code >= 500)
 
 
-def _create(**kwargs):
+def _create(client, **kwargs):
     """Call the API, retrying once on a temporary error. Logs every attempt, without content."""
     import anthropic
 
@@ -138,7 +140,7 @@ def _create(**kwargs):
     for attempt in range(1, ATTEMPTS + 1):
         start = time.perf_counter()
         try:
-            response = _client.beta.messages.create(**kwargs)
+            response = client.beta.messages.create(**kwargs)
         # APIError covers HTTP and connection errors. Its parent AnthropicError also covers
         # sign-in problems, such as an expired `ant` login that can't be refreshed.
         except anthropic.AnthropicError as exc:
@@ -156,7 +158,10 @@ def _create(**kwargs):
             if isinstance(exc, anthropic.AuthenticationError):
                 # The access token was refused (revoked, rule changed). Start over with a new
                 # client, so the next request signs in again instead of reusing the cached token.
-                _client = None
+                # Only this client: another request may already have built a new one.
+                with _client_lock:
+                    if _client is client:
+                        _client = None
             if attempt < ATTEMPTS and _is_retryable(exc):
                 time.sleep(RETRY_DELAY)
                 continue
@@ -188,20 +193,26 @@ def ai_reply(
     import anthropic  # imported lazily so mock mode never touches the SDK
 
     global _client
-    if _client is None:
-        try:
-            # On Cloud Run: sign in with the app's Google identity, no key (see federation.py).
-            # Elsewhere: whatever the SDK finds (`ant auth login`, ANTHROPIC_API_KEY, ...).
-            extra = {"credentials": federation.credentials()} if federation.configured() else {}
-            client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=0, **extra)
-        # e.g. a broken sign-in configuration; ValueError/KeyError for bad settings
-        except (anthropic.AnthropicError, ValueError, KeyError) as exc:
-            raise ClaudeUnavailable(type(exc).__name__) from None
-        if not (client.api_key or client.auth_token or client.credentials):
-            raise ClaudeUnavailable("no credentials")  # nothing to sign in with: don't even try
-        _client = client
+    # One shared client, created by one thread. Parallel requests that each made their own client
+    # would each refresh the sign-in; a rotating refresh token (`ant auth login`) can be used only
+    # once, so all but one of them failed. The SDK makes the threads of one client share a refresh.
+    with _client_lock:
+        if _client is None:
+            try:
+                # On Cloud Run: sign in with the app's Google identity, no key (see federation.py).
+                # Elsewhere: whatever the SDK finds (`ant auth login`, ANTHROPIC_API_KEY, ...).
+                extra = {"credentials": federation.credentials()} if federation.configured() else {}
+                client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=0, **extra)
+            # e.g. a broken sign-in configuration; ValueError/KeyError for bad settings
+            except (anthropic.AnthropicError, ValueError, KeyError) as exc:
+                raise ClaudeUnavailable(type(exc).__name__) from None
+            if not (client.api_key or client.auth_token or client.credentials):
+                raise ClaudeUnavailable("no credentials")  # nothing to sign in with: don't even try
+            _client = client
+        client = _client  # this request's client, even if another one resets the global meanwhile
 
     response = _create(
+        client=client,
         model=MODEL,
         max_tokens=MAX_TOKENS,
         betas=["server-side-fallback-2026-07-01"],

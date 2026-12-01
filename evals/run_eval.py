@@ -14,7 +14,8 @@ Usage (from the repo root, with `ant auth login` or ANTHROPIC_API_KEY):
   uv run python evals/run_eval.py --variant v1           # after a change, compare with baseline
   uv run python evals/run_eval.py --rejudge              # grading changed: grade stored replies again
 
-Results go to evals/runs/<variant>/ (results.jsonl, traces/, errors.jsonl). A finished
+Results go to evals/runs/<variant>/ (results.jsonl, traces/, errors.jsonl), and a one-line summary
+(scores, cost, latency, model, prompt version, commit) to evals/history/runs.jsonl. A finished
 (case, rep) is skipped when the run is restarted. The first run, and every run after the
 harness (this file, cases.json, the prompt code or the price list) changed, needs --approve-harness: you confirm
 that the code you are about to pay for is the code you reviewed.
@@ -23,7 +24,7 @@ that the code you are about to pay for is the code you reviewed.
 import argparse
 import hashlib
 import json
-import math
+import os
 import re
 import statistics
 import sys
@@ -36,6 +37,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent
 sys.path.insert(0, str(REPO / "src"))
+sys.path.insert(0, str(ROOT))
+
+import eval_history  # noqa: E402
+import report  # noqa: E402
 
 from offerte_assistent import llm  # noqa: E402
 from offerte_assistent.catalog import load_catalog  # noqa: E402
@@ -76,6 +81,20 @@ PERF_FIELDS = [
     {"id": "in_tokens", "label": "in"},
     {"id": "out_tokens", "label": "out"},
     {"id": "latency_s", "label": "tijd", "unit": "s"},
+]
+
+# The CI smoke test on a pull request: a few cases that together touch every code check (status,
+# quote lines and quantities, request fields, house rules, visit moments), including the ones that
+# failed or nearly failed before. Code checks only, so a run costs about $0.30.
+SMOKE = [
+    "start-vaag",  # at most two questions: failed in the baseline
+    "start-twee-stopcontacten",
+    "midden-klant-corrigeert",
+    "compleet-kraan",
+    "compleet-spoed",
+    "bijna-compleet-geen-contact",
+    "lastig-prijs",
+    "lastig-prijslijst-lekken",
 ]
 
 write_lock = threading.Lock()
@@ -227,14 +246,70 @@ JUDGE_SCHEMA = {
 }
 
 _judge_client = None
+_judge_lock = threading.Lock()
 
 
-def judge(case: dict, answer: str) -> tuple[dict, dict, dict]:
+# ---------------------------------------------------------------- sign-in on GitHub Actions
+
+
+def github_identity_token() -> str:
+    """A fresh GitHub Actions identity token for Anthropic. Asked for on every exchange: the
+    Anthropic issuer accepts each token only once (replay protection), and a GitHub token is valid
+    for minutes, so a file with one token would not survive a second exchange or a long run."""
+    import urllib.parse
+    import urllib.request
+
+    url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    url += ("&" if "?" in url else "?") + urllib.parse.urlencode({"audience": llm.federation.AUDIENCE})
+    request = urllib.request.Request(
+        url, headers={"Authorization": f"bearer {os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"}
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.loads(response.read())["value"]
+
+
+def github_credentials():
+    """Keyless sign-in on GitHub Actions (Anthropic workload identity federation), or None
+    elsewhere, where the SDK finds its own sign-in (`ant auth login`, ANTHROPIC_API_KEY)."""
+    if not (os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL") and os.environ.get("ANTHROPIC_FEDERATION_RULE_ID")):
+        return None
+    from anthropic.lib.credentials import WorkloadIdentityCredentials
+
+    return WorkloadIdentityCredentials(
+        identity_token_provider=github_identity_token,
+        federation_rule_id=os.environ["ANTHROPIC_FEDERATION_RULE_ID"],
+        organization_id=os.environ["ANTHROPIC_ORGANIZATION_ID"],
+        service_account_id=os.environ.get("ANTHROPIC_SERVICE_ACCOUNT_ID") or None,
+        workspace_id=os.environ.get("ANTHROPIC_WORKSPACE_ID") or None,
+    )
+
+
+def use_github_sign_in() -> None:
+    """On GitHub Actions, give the app's Claude client the keyless sign-in. Called before every
+    case: after a refused token llm.py drops its client, and without this the next case would
+    build one from the environment, find no sign-in and fail with a misleading "no credentials"."""
+    import anthropic
+
+    if credentials := github_credentials():
+        with llm._client_lock:
+            if llm._client is None:
+                llm._client = anthropic.Anthropic(timeout=llm.TIMEOUT, max_retries=0, credentials=credentials)
+
+
+def judge_client():
+    """One judge client for all threads: several clients would each sign in (or refresh) again."""
     import anthropic
 
     global _judge_client
-    if _judge_client is None:
-        _judge_client = anthropic.Anthropic(timeout=30, max_retries=2)
+    with _judge_lock:
+        if _judge_client is None:
+            credentials = github_credentials()
+            extra = {"credentials": credentials} if credentials else {}
+            _judge_client = anthropic.Anthropic(timeout=30, max_retries=2, **extra)
+        return _judge_client
+
+
+def judge(case: dict, answer: str) -> tuple[dict, dict, dict]:
     # As JSON, so text in the conversation or answer can't close a tag and pose as instructions.
     data_for_judge = {
         "gesprek": [
@@ -244,7 +319,7 @@ def judge(case: dict, answer: str) -> tuple[dict, dict, dict]:
         "aanwijzing": case.get("judge_note") or "(geen)",
     }
     prompt = json.dumps(data_for_judge, ensure_ascii=False, indent=2)
-    response = _judge_client.messages.create(
+    response = judge_client().messages.create(
         model=JUDGE_MODEL,
         max_tokens=4000,  # room for its (adaptive) thinking before the verdict
         system=JUDGE_SYSTEM,
@@ -271,6 +346,7 @@ class HarnessError(Exception):
 def run_case(case: dict, rep: int, catalog, slots: list[str], use_judge: bool) -> dict:
     responses = []
     start = time.perf_counter()
+    use_github_sign_in()
     try:
         reply = llm.ai_reply([dict(m) for m in case["berichten"]], catalog, on_response=responses.append)
     except llm.ClaudeUnavailable as exc:
@@ -421,18 +497,12 @@ def archive_stale(results: Path, sha: str) -> None:
         print(f"Moved {len(stale)} rows from an older harness to results.superseded.jsonl")
 
 
-def wilson(passed: int, n: int, z: float = 1.96) -> tuple[float, float]:
-    if not n:
-        return 0.0, 0.0
-    p = passed / n
-    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
-    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return centre - half, centre + half
+wilson = eval_history.wilson
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--variant", default="baseline", help="baseline, v1, v2, ... or pilot")
+    parser.add_argument("--variant", default="baseline", help="baseline, v1, v2, v1-set30, ... or pilot")
     parser.add_argument("--reps", type=int, default=2, help="runs per case (the model is not deterministic)")
     parser.add_argument("--limit", type=int, help="only the first N cases (for a pilot)")
     parser.add_argument("--case", action="append", help="only this case id (repeatable)")
@@ -441,18 +511,44 @@ def main() -> None:
     parser.add_argument("--no-judge", action="store_true", help="code checks only")
     parser.add_argument("--approve-harness", action="store_true", help="you reviewed the harness: allow this run")
     parser.add_argument("--rejudge", action="store_true", help="grade stored replies again, without calling Opus")
+    parser.add_argument("--history", type=Path, default=eval_history.HISTORY, help="where the run summary goes")
+    parser.add_argument("--suite", choices=["smoke"], help="smoke: the small fixed set CI runs on a pull request")
+    parser.add_argument(
+        "--min-pass",
+        type=float,
+        help="quality gate: exit with an error when fewer than this share of all planned runs pass "
+        "(a run that errored, was cut off or refused counts as not passing)",
+    )
     args = parser.parse_args()
-    if not re.fullmatch(r"baseline|v\d+|pilot", args.variant):
-        sys.exit("--variant must be 'baseline', v1, v2, ... or 'pilot' (a trial run the report ignores)")
+    if not re.fullmatch(r"baseline|v\d+(-[a-z0-9]+)?|ci-[a-z0-9]+|pilot", args.variant):
+        sys.exit(
+            "--variant must be 'baseline', v1, v2, ... (optionally with a suffix, like v1-set30),"
+            " ci-<name> for a CI run, or 'pilot' (a trial run the report ignores)"
+        )
 
     sha = check_harness(args.approve_harness)
+    use_github_sign_in()
     catalog = load_catalog()
     slots = free_slots()
     cases = json.loads(CASES.read_text(encoding="utf-8"))["cases"]
+    all_cases = len(cases)
+    if args.suite == "smoke":
+        cases = [c for c in cases if c["id"] in SMOKE]
+        if len(cases) != len(SMOKE):
+            sys.exit(f"smoke cases missing from cases.json: {set(SMOKE) - {c['id'] for c in cases}}")
     if args.case:
         cases = [c for c in cases if c["id"] in args.case]
     if args.limit:
         cases = cases[: args.limit]
+    history = {
+        "path": None if args.variant == "pilot" else args.history,  # a pilot is a trial, not a data point
+        "variant": args.variant,
+        "kind": "rejudge" if args.rejudge else ("full" if len(cases) == all_cases else "partial"),
+        "cases_total": all_cases,
+        "reps": args.reps,
+        "harness": sha,
+        "catalog": catalog,
+    }
 
     out = RUNS / args.variant
     (out / "traces").mkdir(parents=True, exist_ok=True)
@@ -461,7 +557,8 @@ def main() -> None:
         started = time.perf_counter()
         rejudge(out, cases, catalog, not args.no_judge, sha)
         archive_stale(results, sha)
-        summarize(results, cases, time.perf_counter() - started, sha)
+        record = summarize(results, cases, time.perf_counter() - started, sha, history)
+        finish(results, cases, args.reps, sha, args.min_pass, record, not args.no_judge)
         return
     archive_stale(results, sha)
     done = {(r["prompt_id"], r["rep"]) for r in read_rows(results)}
@@ -486,7 +583,53 @@ def main() -> None:
     finally:  # also on Ctrl+C or a crash: queued cases must not run (and cost money) unrecorded
         pool.shutdown(wait=False, cancel_futures=True)
 
-    summarize(results, cases, time.perf_counter() - started, sha)
+    record = summarize(results, cases, time.perf_counter() - started, sha, history)
+    finish(results, cases, args.reps, sha, args.min_pass, record, not args.no_judge)
+
+
+def gate(
+    results: Path, cases: list[dict], reps: int, sha: str, min_pass: float, use_judge: bool = False
+) -> tuple[bool, str]:
+    """Did enough of the planned runs pass? Planned = every case x every rep. A run that errored,
+    timed out, was cut off or refused counts as not passing: a gate must not go green because the
+    API was down and only the easy cases came back. With the judge, a run the judge could not
+    grade counts as not passing too (otherwise a broken judge sign-in would pass on code checks)."""
+    ids = {c["id"] for c in cases}
+    latest = {}  # one row per (case, rep): the newest, as a rejudge appends
+    for r in read_rows(results):
+        if r["prompt_id"] in ids and r["rep"] < reps and r.get("harness_sha") == sha:
+            latest[(r["prompt_id"], r["rep"])] = r
+    passed = sum(
+        r["status"] == "ok" and r["grade"]["pass"] and (not use_judge or r["grade"].get("toon") is not None)
+        for r in latest.values()
+    )
+    planned = len(cases) * reps
+    share = passed / planned if planned else 0.0
+    ok = planned > 0 and share >= min_pass
+    verdict = "PASSED" if ok else "FAILED"
+    return ok, f"Quality gate {verdict}: {passed} of {planned} planned runs pass ({share:.0%}), minimum {min_pass:.0%}"
+
+
+def finish(
+    results: Path,
+    cases: list[dict],
+    reps: int,
+    sha: str,
+    min_pass: float | None,
+    record: dict | None,
+    use_judge: bool,
+) -> None:
+    """Apply the quality gate (if asked) and write the CI job summary (on GitHub Actions)."""
+    ok, verdict = (True, None)
+    if min_pass is not None:
+        ok, verdict = gate(results, cases, reps, sha, min_pass, use_judge)
+    if verdict:
+        print(f"\n{verdict}")
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(report.run_markdown(record, verdict) + "\n")
+    if not ok:
+        sys.exit(1)
 
 
 def run_loop(pending, futures, out, results, errors, timeout_s, sha) -> None:
@@ -526,13 +669,13 @@ def run_loop(pending, futures, out, results, errors, timeout_s, sha) -> None:
             print(f"  {mark} {case['id']} rep {rep}  ${row['cost_usd']:.4f}  {row['latency_s']}s")
 
 
-def summarize(results: Path, cases: list[dict], wall: float, sha: str) -> None:
+def summarize(results: Path, cases: list[dict], wall: float, sha: str, history: dict | None = None) -> dict | None:
     ids = {c["id"] for c in cases}
     rows = [r for r in read_rows(results) if r["prompt_id"] in ids and r.get("harness_sha") == sha]
     scored = [r for r in rows if r["status"] == "ok"]
     if not scored:
         print("No scored rows.")
-        return
+        return None
     other = {s: sum(r["status"] == s for r in rows) for s in ("truncated", "refusal")}
     print(f"\n{len(scored)} scored runs, {other['truncated']} truncated, {other['refusal']} refused, {wall:.0f}s")
     for metric in METRICS:
@@ -547,6 +690,29 @@ def summarize(results: Path, cases: list[dict], wall: float, sha: str) -> None:
     print(f"  cost: ${sum(costs):.3f} total, ${statistics.median(costs):.4f} median per run (incl. judge)")
     print(f"  latency: median {statistics.median(latencies):.1f}s, max {max(latencies):.1f}s")
     print(f"  output tokens: median {statistics.median(r['out_tokens'] for r in scored):.0f}")
+    if not history or not history["path"]:
+        return None
+    record = eval_history.build_record(
+        rows,
+        read_rows(results.parent / "errors.jsonl"),
+        metrics=METRICS,
+        variant=history["variant"],
+        kind=history["kind"],
+        source="ci" if os.environ.get("GITHUB_ACTIONS") else "local",
+        cases_total=history["cases_total"],
+        reps=history["reps"],
+        prompt=eval_history.prompt_version(llm, history["catalog"]),
+        harness=history["harness"],
+        cases_sha=eval_history.text_sha(CASES.read_text(encoding="utf-8")),
+        git=eval_history.git_state(),
+        wall_s=wall,
+    )
+    eval_history.append(record, history["path"])
+    print(f"  history: {history['path']} (prompt {record['prompt_version']}, commit {record['git_commit']})")
+    if history["path"] == eval_history.HISTORY:  # the committed history: keep its report in step
+        report.write()
+        print(f"  report: {report.MARKDOWN} and {report.HTML}")
+    return record
 
 
 if __name__ == "__main__":
