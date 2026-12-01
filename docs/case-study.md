@@ -133,6 +133,10 @@ half the cost, because every turn rewrites the whole request and quote. Making t
 more precise and more concise is exactly what this suite is for: change one thing, run it, and
 know.
 
+**Follow-up:** the evals have since grown into a 30-case golden set with a history of quality, cost and
+latency per run, and a quality gate in CI that signs in without a key. Read
+[Testing an AI feature like code: evals with a quality gate in CI](case-study-evals.md).
+
 ## Toolset
 
 | Layer | Tools | Why |

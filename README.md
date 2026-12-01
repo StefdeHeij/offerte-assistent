@@ -16,7 +16,8 @@ the installer changes a quantity; moving that to the server is on the list.)
 > Status: all seven steps are done: tests, CI, a Docker image, resilience (structured logs, rate
 > limits, cost caps, a fallback without AI), AI evaluations, infrastructure as code with automatic
 > keyless deployment to Cloud Run, and monitoring. The write-up:
-> [docs/case-study.md](docs/case-study.md).
+> [docs/case-study.md](docs/case-study.md). A follow-up added eval history and a quality gate
+> in CI: [docs/case-study-evals.md](docs/case-study-evals.md).
 
 ## Run locally
 
@@ -99,28 +100,36 @@ All limits can be changed with environment variables: `RATE_LIMIT_PER_MINUTE`,
 
 ## AI evaluations
 
-The unit tests check the code; [`evals/`](evals/README.md) checks the AI. 22 hand-written
-conversations (first message, mid-conversation, complete and almost-complete requests,
-discount and price questions, a prompt-injection attempt, off-topic requests) go through the
-app's real Claude call, and each reply is graded by code checks (status, quote lines and
-quantities, request fields, no amounts, formal "u", at most two questions, visit moments) and
-by a Claude Sonnet 5.5 judge (tone, no repeated questions, the case's specific point).
+The unit tests check the code; [`evals/`](evals/README.md) checks the AI. 30 hand-written,
+synthetic conversations (first message, mid-conversation, complete and almost-complete
+requests, quantities, two jobs at once, discount and price questions, an angry customer, two
+prompt-injection attempts, off-topic requests) go through the app's real Claude call, and each
+reply is graded by code checks (status, quote lines and quantities, request fields, no amounts,
+formal "u", at most two questions, visit moments) and by a Claude Sonnet 5.5 judge (tone, no
+repeated questions, the case's specific point).
 
-Results (Claude Opus 5.5, 22 cases x 2 runs, November 2026):
+Every run adds a line to [`evals/history/runs.jsonl`](evals/history/runs.jsonl) (scores, cost
+per request, latency, model, prompt version, commit), summarised in
+[`REPORT.md`](evals/history/REPORT.md). A quality gate in GitHub Actions
+([`eval.yml`](.github/workflows/eval.yml)) runs 8 cases x 2 on every pull request that touches
+the prompt, price list, cases or eval code (about $0.30), signs in without a stored key, and
+turns red below 90%.
 
-| | baseline | v1 |
-|---|---|---|
-| All checks pass | 42 / 44 (95%) | **44 / 44 (100%)** |
-| Status, quote lines, request fields, visit moments | 100% | 100% |
-| House rules | 42 / 44 | 44 / 44 |
-| Judge: tone, no repeated questions, case-specific point | 100% | 100% |
-| Cost per full run (replies + judge) | $1.00 | $1.04 |
-| Median latency per reply | 4.6 s | 5.1 s |
+Results (Claude Opus 5.5, 2 runs per case):
+
+| | baseline (22 cases) | v1 (22 cases) | v1 (30 cases) |
+|---|---|---|---|
+| All checks pass | 42 / 44 (95%) | 44 / 44 (100%) | **60 / 60 (100%)** |
+| Cost per full run (replies + judge) | $1.00 | $1.04 | $1.42 |
+| Latency per reply, p50 / p95 | 4.5 s / 8.8 s | 5.1 s / 9.2 s | 4.9 s / 7.4 s |
 
 The baseline's two failures were real: for a vague "problem with the heating" Claude asked
 three questions where the prompt allows two. v1 makes the rule measurable ("at most two
 question marks; for a vague request, first ask only what is wrong"). Both runs of that case now
-pass, and no other case got worse.
+pass, and no other case got worse. Replayed on the baseline replies, the CI gate is red. One
+known limitation is open: the assistant guesses "meneer" or "mevrouw" from the customer's first
+name, which no check measures yet ([details](evals/README.md)). The write-up:
+[docs/case-study-evals.md](docs/case-study-evals.md).
 
 ## Infrastructure
 
